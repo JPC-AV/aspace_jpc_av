@@ -19,6 +19,37 @@ show when it reached `main` or GitHub.
 
 ## Releases
 
+- **v5.4.0** (2026-12-12): Check parent placement for Ebony/Jet Showcase and
+  Celebrity Showcase tapes
+  - `jpc-import` create runs now catch a tape from either show placed under
+    the wrong episode, season, show or grouping. A row with Sub-Series EJS,
+    or whose parent is inside either show, needs Sub-Series EJS and, as its
+    parent, the Edited, Raw or Promo record its ASpace File Type names,
+    directly under its own episode, in the right show (and Showcase
+    season). Also accepted: a Raw set's own record directly under Raw;
+    `pilot` as a Celebrity Showcase episode; and Segment Reels or
+    Production Elements directly under either series or a Showcase season
+  - Every create row, in any series, now needs each record above its parent
+    to read in full (a failed read, malformed record, loop or more than 12
+    levels refuses it), and several Sub-Series values are refused. Outside
+    the two shows Sub-Series may be blank; other series otherwise keep only
+    the 5.2.0 level check
+  - A strict run writes nothing if any row fails the preflight;
+    `--keep-going` refuses just those rows and lists them in the PLAN. The
+    checks repeat just before each row is written: a row whose parent no
+    longer passes them is refused, and rows already written stay written
+  - Create sheets need a `Sub-Series` column, spelled exactly, and if any
+    non-held row has Sub-Series EJS, `EJS Episode` and `ASpace File Type`
+    columns too. The old `[[[ Sub-Series ]]]` header is refused
+  - Before the next create run: the `<<< ASpace_import >>>` lookup
+    `[[[ Sub-Series ]]]` must be renamed `Sub-Series` and shown in the
+    create view, and both shows' tapes need Sub-Series EJS. CSVs pulled
+    before the rename have the old header or none, so pull fresh ones
+    after the release and rename
+  - `--update-only` is unchanged. After pulling: existing editable installs
+    (`python -m pip install -e .`) need nothing reinstalled; reinstalling
+    only refreshes the version `python -m pip show jpc-av-tools` reports
+
 - **v5.3.0** (2026-11-26): named records can be read in full on screen
   - New `--screen` with `--record` on `aspace_csv_export.py` (no new `jpc-`
     command): each named record, at any level, is shown in full in the

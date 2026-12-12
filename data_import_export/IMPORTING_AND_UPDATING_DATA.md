@@ -64,7 +64,7 @@ The commands show the production workflow. A sandbox rehearsal uses `--env sandb
 
 ### 1. Make the Airtable view
 
-In `<<< ASpace_import >>>`, make a collaborative grid view for the batch, named without spaces ([manual 0.E](https://github.com/JPC-AV/documentation_jpc_av/blob/main/JPC_AV_Processing_Manual.md#0e-where-the-data-lives-and-how-it-moves)). Filter out rows whose `ASpace Item Record Created` is Yes and rows with `ASpace Hold` ticked. Show the nine import columns plus `ASpace File Type` and `EJS Episode` ([Prepare the CSV](#prepare-the-csv)), and keep `EJS Episode` filled.
+In `<<< ASpace_import >>>`, make a collaborative grid view for the batch, named without spaces ([manual 0.E](https://github.com/JPC-AV/documentation_jpc_av/blob/main/JPC_AV_Processing_Manual.md#0e-where-the-data-lives-and-how-it-moves)). Filter out rows whose `ASpace Item Record Created` is Yes and rows with `ASpace Hold` ticked. Show the nine import columns plus `Sub-Series`, `ASpace File Type` and `EJS Episode` ([Prepare the CSV](#prepare-the-csv)), and keep `EJS Episode` filled.
 
 ### 2. Pull the view
 
@@ -131,7 +131,7 @@ The one record here that processing staff may create is a **multi-tape unit's ow
 jpc-import --file READY --env production --dry-run
 ```
 
-The dry run checks the CSV, then every row against live ArchivesSpace (not already there, parent exists and is a file-level record, valid format, unambiguous container, not on hold). It writes and saves nothing. If every row passes, it shows the PLAN:
+The dry run checks the CSV, then every row against live ArchivesSpace (not already there, parent exists and is a file-level record, every record above it can be read, an EJS row sits under its own episode's grouping, valid format, unambiguous container, not on hold). It writes and saves nothing. If every row passes, it shows the PLAN:
 
 ```text
 PLAN - what this run will do (nothing written yet)
@@ -322,6 +322,13 @@ The CSV is normally a pull, used as it is; other columns are ignored. Exact colu
 - `Creation or Recording Date`, `Edit Date`, `Broadcast Date` - real dates within 1940-2020, month-first or ISO, never day-first. In a two-digit year, 40-99 are 19xx and 00-20 are 20xx.
 - `Original Format` - a term in ArchivesSpace's extent list; blank creates no extent.
 - `ASpace Scope and Contents Note`, `ASpace PhysTech Note`.
+
+It also needs `Sub-Series`, spelled exactly (the old name `[[[ Sub-Series ]]]` is refused: pull a fresh CSV). It is checked, never written. `EJS` there marks both Ebony/Jet Showcase and Celebrity Showcase, and such a row also needs the `EJS Episode` and `ASpace File Type` columns. An EJS row - or any row whose parent is inside either show - is refused unless its Sub-Series is EJS and its parent is:
+
+- the record titled like its `ASpace File Type` (Edited, Raw or Promo) directly under its own `Episode <n>`, which sits under `Season <first digit>` for a four-digit episode, or directly under the Celebrity Showcase series for a two-digit episode or the pilot. For Raw, a multi-tape set's own record directly under Raw is also accepted; or
+- a `Segment Reels` or `Production Elements` record directly under either show's series or a Showcase season (no episode or File Type is read).
+
+The episode is `EJS Episode`, or the title's episode when that is blank; the two must agree, and a title naming its episode unclearly is refused. TBD, several episodes, several Sub-Series values and a blank or other File Type are refused. Other series keep only the file-level check.
 
 `jpc-fill` needs `CATALOG_NUMBER`, `ASpace Parent RefID` and `ASpace File Type` (Edited, Promo or Raw), and reads `EJS Episode` (4006, or 09 for Celebrity Showcase). Keep `EJS Episode` filled: when it is blank, the title must follow the title pattern exactly ([manual 5.B](https://github.com/JPC-AV/documentation_jpc_av/blob/main/JPC_AV_Processing_Manual.md#5b-ebonyjet-showcase-title-pattern)). The fill refuses two or more unnamed columns, and near-misses of its column names (`EJS Episode ` with a trailing space, `path` for `Path`): fix the name in Airtable and pull again.
 

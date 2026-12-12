@@ -14,6 +14,9 @@ Edit Date: [empty]
 Broadcast Date: [empty]
 Original Format: 2 inch videotape
 ASpace Parent RefID: 3f9c2a7d0b1e4c6a8d5f7e9b2c4a6d8e
+Sub-Series: EJS
+EJS Episode: 22
+ASpace File Type: Promo
 ASpace Scope and Contents Note: Promotional clip for episode 22 of the Ebony/Jet Celebrity Showcase series.
 ASpace PhysTech Note: Slight ringing present throughout. Hue is inconsistent; skin tones are redder in some sections.
 ```
@@ -25,9 +28,11 @@ and refuses the row unless exactly one object in the resource matches.
 ## Step 1: `aspace_csv_import.py --create-records`
 
 Before writing, the importer confirms no record with component_id
-`JPC_AV_00012` exists, that the parent resolves, that the extent type is in
-the live vocabulary, and that at most one AV Case container carries this
-indicator.
+`JPC_AV_00012` exists, that the parent resolves to a file-level record in
+its right place (for this Celebrity Showcase row, with `Sub-Series` EJS,
+the Promo record directly under Episode 22, directly under the series),
+that the extent type is in the live vocabulary, and that at most one AV
+Case container carries this indicator.
 
 ### Top Container: reused or created
 

@@ -9,6 +9,8 @@ sheet:
 
   - the catalog-number contract (JPC_AV_ + ASCII digits)
   - the AV date range (1940-2020) and two-digit-year resolution
+  - reading an episode from the EJS Episode cell or a title (jpc-fill and
+    the importer's EJS rule)
   - header rules (duplicates), overflow-cell and strict-quoting expectations
   - file safety: reading a sheet once (CsvSnapshot), skipping provenance
     lines (open_csv), never overwriting an input (clobber_problem),
@@ -78,6 +80,15 @@ EXPORT_AUDIT_COLUMNS = [
 EJS_EPISODE = "EJS Episode"
 FILE_TYPE = "ASpace File Type"
 PARENT_NOTE = "Parent Note"
+
+# The series a row belongs to: <<< ASpace_import >>>'s lookup of SOURCE's
+# [[[ Sub-Series ]]], renamed there for the import CSV. EJS marks both
+# Ebony/Jet Showcase and Celebrity Showcase. Required on create sheets only
+# (the importer checks it; never written to ArchivesSpace), so it is not in
+# REQUIRED_COLUMNS: exports and --update-only sheets do without it. The old
+# name is never read as this column.
+SUB_SERIES = "Sub-Series"
+OLD_SUB_SERIES = "[[[ Sub-Series ]]]"
 
 # Two Airtable fields in <<< ASpace_import >>>, carried by every pull:
 #   ASpace Hold  - a checkbox; it ALONE decides whether an item is kept out
@@ -203,6 +214,125 @@ def year_in_range(year):
 def valid_catalog_number(value):
     """True for a well-formed catalog number (JPC_AV_ + ASCII digits)."""
     return isinstance(value, str) and CATALOG_NUMBER_RE.fullmatch(value) is not None
+
+
+# ── Episodes: the EJS Episode cell and the episode a title names ─────────────
+# Moved unchanged from aspace_csv_export.py (T-162): jpc-fill and the
+# importer read episodes with the same code. episode_identity, below them,
+# is the importer's stricter reading of one episode for the EJS rule.
+_EPISODE_TITLE_RE = _re.compile(r"Episode\s+(.+)", _re.IGNORECASE)
+# The title pattern is "<Series>, Episode <n>[, <Qualifier>]": the episode
+# is one whole comma-separated part of the title.
+_EPISODE_WORD_RE = _re.compile(r"\bepisode\b", _re.IGNORECASE)
+_EPISODE_PART_RE = _re.compile(r"episode\s+([0-9]+|[a-z]+)", _re.IGNORECASE)
+# Any later comma part holding an episode-shaped number - a standalone two-
+# or four-digit number (Celebrity Showcase / EJS) - means the title may name
+# more than one episode ("4007", "and 4007", "or 4007", "plus 4007",
+# "4007/4008", "thru 4008"), whatever word sits in front of it. Qualifiers
+# with single digits ("Tape 1 of 3") read normally; one with such a number
+# ("30-second promo") is refused - failing toward review, never a guess.
+_EPISODE_SHAPED_NUMBER_RE = _re.compile(r"(?<![0-9])(?:[0-9]{2}|[0-9]{4})(?![0-9])")
+UNCLEAR = object()  # the title mentions an episode, but not one it is safe to read
+
+
+def episode_from_title(title):
+    """(key, text) for the episode a title names.
+
+    key is the episode key (4006; "pilot"), None when the title names no
+    episode, or UNCLEAR when it mentions one that cannot be read safely:
+    two mentions ("... recut from Episode 4007"), or an episode part that is
+    not a single number or word ("Episode 4006/4007", "Episode 4006-4007",
+    "Episode 4006.5"). Those need a person, never a best guess. text is the
+    episode part as written, for notes. EJS episodes are four digits and
+    Celebrity Showcase two, so a number alone decides the program (the
+    index refuses to run if two episodes share a key)."""
+    title = title or ""
+    mentions = len(_EPISODE_WORD_RE.findall(title))
+    if mentions == 0:
+        return None, ""
+    parts = [p.strip() for p in title.split(",")]
+    episode_parts = [p for p in parts if _EPISODE_WORD_RE.match(p)]
+    if mentions == 1 and len(episode_parts) == 1:
+        match = _EPISODE_PART_RE.fullmatch(episode_parts[0])
+        # a later part naming another episode-shaped number means the
+        # title may name more than one episode
+        continued = any(_EPISODE_SHAPED_NUMBER_RE.search(p)
+                        for p in parts[parts.index(episode_parts[0]) + 1:])
+        if match and not continued:
+            return episode_key(match.group(1)), episode_parts[0]
+    shown = episode_parts[0] if episode_parts else title
+    return UNCLEAR, shown
+
+
+def episode_cell_rule(cell):
+    """(value, note) for an EJS Episode cell, before any lookup.
+
+    Airtable's EJS Episode is a single select whose options include TBD and
+    several-episode lists ("14, 15"). Neither names one episode, so the row
+    is left for a person with a note - a deliberate rule, not the result of
+    a failed lookup, and never overridden by the title. One pair of wrapping
+    quotes is dropped first: Airtable's Download CSV writes a comma-holding
+    option as '"14, 15"'. note is None for an ordinary value."""
+    value = (cell or "").strip()
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        value = value[1:-1].strip()
+    if value.casefold() == "tbd":
+        return value, f"{EJS_EPISODE} is TBD - fill it once the episode is known"
+    if "," in value:
+        return value, (f"{EJS_EPISODE} {value!r} names more than one episode - "
+                       f"choose the parent by hand")
+    return value, None
+
+
+def episode_key(value):
+    """Comparable key for an episode, from a sheet cell ("4006", "Episode
+    4006", "9", "4006.0" out of a spreadsheet) or an ArchivesSpace subseries
+    title ("Episode 09", "Episode pilot"). Numbers compare as numbers, so a
+    sheet's 9 finds "Episode 09"; anything else compares case-insensitively.
+    Returns None for a blank."""
+    value = (value or "").strip()
+    match = _EPISODE_TITLE_RE.fullmatch(value)
+    if match:
+        value = match.group(1).strip()
+    if not value:
+        return None
+    if _re.fullmatch(r"[0-9]+(\.0+)?", value):
+        return int(value.split(".")[0])
+    return value.casefold()
+
+
+# The two programmes Sub-Series EJS covers, as episode_identity names them.
+SHOWCASE = "EJS"               # Ebony/Jet Showcase: four-digit episodes, nine seasons
+CELEBRITY_SHOWCASE = "EJCS"    # Ebony/Jet Celebrity Showcase: two digits (or pilot), no seasons
+
+
+def episode_identity(text):
+    """(programme, episode, season) for one episode as the EJS rule reads
+    it (T-162), or None when it is not a canonical episode.
+
+    Stricter than episode_key, and decided on the digit string, never on a
+    number: a spreadsheet ".0" is dropped (4006.0 -> 4006), then
+      - one ASCII digit 1-9 is Celebrity Showcase, written as two (9 -> 09);
+      - two digits other than 00 are Celebrity Showcase;
+      - four digits starting 1-9 are Showcase, the first digit its season;
+      - the word pilot, in any case, is Celebrity Showcase's pilot.
+    Anything else - 0, 00, three digits, 0601, 04006, five or more digits,
+    non-ASCII digits, any other word - is None, so 0045 is never read as 45.
+    season is None for Celebrity Showcase."""
+    value = text.strip() if isinstance(text, str) else ""
+    if _re.fullmatch(r"[0-9]+\.0+", value):
+        value = value.split(".")[0]
+    if value.casefold() == "pilot":
+        return CELEBRITY_SHOWCASE, "pilot", None
+    if not _re.fullmatch(r"[0-9]+", value):
+        return None
+    if len(value) == 1 and value != "0":
+        return CELEBRITY_SHOWCASE, "0" + value, None
+    if len(value) == 2 and value != "00":
+        return CELEBRITY_SHOWCASE, value, None
+    if len(value) == 4 and value[0] != "0":
+        return SHOWCASE, value, int(value[0])
+    return None
 
 
 def overflow_problem(row, row_num):

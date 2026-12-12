@@ -17,7 +17,7 @@ covered in Importing and Updating Data only.
 
 ## Quick Reference
 
-Every column header must be present in a create sheet. `--update-only`
+Every column header must be present in a create sheet, `Sub-Series` included. `--update-only`
 accepts a narrow sheet: `CATALOG_NUMBER` plus any of the columns marked
 *mutable*. "Blank" below means an empty cell, not a missing column.
 
@@ -31,7 +31,8 @@ accepts a narrow sheet: `CATALOG_NUMBER` plus any of the columns marked
 | Original Format | `extents[0].extent_type` | Must be a live term in the extent-type vocabulary. Blank creates the record with **no extent**. | Mutable. Only the type changes; every other extent field is kept. Blank leaves the extent alone. An unchanged stored term round-trips even if the term has since been retired. A record with two or more extents is left alone unless the cell would change the first extent's type, which is refused. |
 | ASpace Scope and Contents Note | `scopecontent` note | Multipart note with one text subnote. Blank writes no note. | Mutable; see *Notes*. |
 | ASpace PhysTech Note | `phystech` note | Same. | Same. |
-| ASpace Parent RefID | `parent.ref` | **Required.** Resolved by ref_id lookup; exactly one archival object in the resource must match, and it must be a file-level record (level `file`) - any other or missing level is refused. Only the level is checked, not which episode or grouping it belongs to. | Ignored. Update-only never re-parents. |
+| ASpace Parent RefID | `parent.ref` | **Required.** Resolved by ref_id lookup; exactly one archival object in the resource must match, and it must be a file-level record (level `file`) - any other or missing level is refused. Every record above it must then read in full (a failed read, malformed record, loop or more than 12 levels refuses the row). For an EJS row, or a parent inside Ebony/Jet Showcase or Celebrity Showcase (known by series ref_id or title), the parent must be the row's own episode's Edited, Raw or Promo record (or a Raw set's record directly under Raw) under the right season and series, or Segment Reels or Production Elements directly under either series or a Showcase season - see [Importing and Updating Data](../IMPORTING_AND_UPDATING_DATA.md#create-sheets). Other series: the level only. | Ignored. Update-only never re-parents. |
+| Sub-Series | *(not written)* | **Required header**, exactly `Sub-Series` (not `[[[ Sub-Series ]]]`); checked, never sent. `EJS` (either show) makes the EJS rule apply and requires the `EJS Episode` and `ASpace File Type` headers; several values are refused. | Not used. |
 
 ### Dates
 

@@ -103,6 +103,8 @@ def get_colored_help():
         ("CSV COLUMNS", "all required for --create-records; --update-only accepts a subset",
          f"""    {", ".join(col.REQUIRED_COLUMNS[:5])},
     {", ".join(col.REQUIRED_COLUMNS[5:])}
+    {col.SUB_SERIES} (--create-records only; checked, never written) - a row with
+    {col.SUB_SERIES} {EJS_SUB_SERIES} also needs {col.EJS_EPISODE} and {col.FILE_TYPE}
     {C.DIM}Other columns are ignored. A blank ASpace Parent RefID column can be filled first:{C.RESET}
     {C.GREEN}${C.RESET} python3 data_import_export/aspace_csv_export.py --fill-parents FILE --env production
     Writes jpc-fill_FILE_parent_ref-id_ready_for_ASpace_import.csv
@@ -377,12 +379,54 @@ def setup_environment(dry_run: bool = False, csv_file: str = None) -> Optional[s
 # CSV VALIDATION (UPFRONT)
 # ==============================
 
+def sub_series_header_problem(headers: List[str]) -> Optional[str]:
+    """Why a create sheet's header lacks a usable Sub-Series column, or None
+    (T-162). Only the exact name is read: a near-miss ("sub-series ") is
+    refused, and so is the old name [[[ Sub-Series ]]], alone or beside the
+    new one - it is never read in its place."""
+    if col.SUB_SERIES in headers:
+        if col.OLD_SUB_SERIES in headers:
+            return (f"The sheet has both {col.SUB_SERIES!r} and the old "
+                    f"{col.OLD_SUB_SERIES!r} column - remove the old one")
+        return None
+    variant = col.near_miss_name(headers, col.SUB_SERIES)
+    if variant is not None:
+        return (f"Column {variant!r} is not spelled exactly {col.SUB_SERIES!r} - rename it "
+                f"(--create-records reads only the exact name)")
+    if (col.OLD_SUB_SERIES in headers
+            or col.near_miss_name(headers, col.OLD_SUB_SERIES) is not None):
+        return (f"Column {col.OLD_SUB_SERIES!r} has the old name - --create-records needs "
+                f"{col.SUB_SERIES!r}: rename the lookup in <<< ASpace_import >>> and pull "
+                f"a fresh CSV")
+    return (f"Missing required column for --create-records: {col.SUB_SERIES} "
+            f"- show it in the Airtable view and pull again")
+
+
+def ejs_columns_problem(headers: List[str], ejs_rows: List[int]) -> Optional[str]:
+    """Why a create sheet with Sub-Series EJS rows (`ejs_rows`, non-held)
+    cannot be checked by the EJS rule, or None: EJS Episode and ASpace File
+    Type must be columns, spelled exactly (their cells may be blank)."""
+    for known in (col.EJS_EPISODE, col.FILE_TYPE):
+        variant = col.near_miss_name(headers, known)
+        if known not in headers and variant is not None:
+            return (f"Column {variant!r} is not spelled exactly {known!r} - rename it "
+                    f"(row(s) with {col.SUB_SERIES} {EJS_SUB_SERIES} need it)")
+    missing = [c for c in (col.EJS_EPISODE, col.FILE_TYPE) if c not in headers]
+    if not missing:
+        return None
+    shown = ", ".join(str(n) for n in ejs_rows[:10]) + (" ..." if len(ejs_rows) > 10 else "")
+    return (f"Missing column(s) {', '.join(missing)} - required because row(s) {shown} have "
+            f"{col.SUB_SERIES} {EJS_SUB_SERIES}; show them in the Airtable view and pull again")
+
+
 def validate_csv_before_import(filename: str, update_only: bool = False) -> Tuple[bool, List[str], List[str]]:
     """Validate CSV file before attempting import.
 
     Normal mode requires ALL mapped columns in the header - a full-sheet
     export missing one usually means the source renamed a column, which must
-    fail loudly rather than silently skip that field. Update-only mode
+    fail loudly rather than silently skip that field - plus Sub-Series, and
+    EJS Episode and ASpace File Type when a non-held row has Sub-Series EJS
+    (T-162; create runs only). Update-only mode
     accepts a narrow CSV: CATALOG_NUMBER plus at least one mutable column;
     absent mapped columns are simply unmanaged for the run.
 
@@ -445,10 +489,15 @@ def validate_csv_before_import(filename: str, update_only: bool = False) -> Tupl
                                     "on this command.)")
                     errors.append(message)
                     return False, errors, warnings
+                sub_series = sub_series_header_problem(headers)
+                if sub_series:
+                    errors.append(sub_series)
+                    return False, errors, warnings
 
             # Validate each row
             catalog_numbers = set()
             row_count = 0
+            ejs_rows = []   # create runs: non-held rows with Sub-Series EJS
             
             for row_num, row in enumerate(reader, 1):
                 row_count += 1
@@ -484,6 +533,9 @@ def validate_csv_before_import(filename: str, update_only: bool = False) -> Tupl
                     parent_ref = (row.get(col.PARENT_REFID) or '').strip()
                     if not parent_ref:
                         errors.append(f"Row {row_num}: Missing ASpace Parent RefID")
+                    if ((row.get(col.SUB_SERIES) or '').strip().casefold()
+                            == EJS_SUB_SERIES.casefold()):
+                        ejs_rows.append(row_num)
 
                 # Check dates
                 for date_field, _label in col.DATE_COLUMNS:
@@ -509,6 +561,9 @@ def validate_csv_before_import(filename: str, update_only: bool = False) -> Tupl
                 # never a successful zero-row run.
                 errors.append("CSV has no data rows (header only) - an empty "
                               "export or a wrong filter?")
+            ejs_columns = ejs_columns_problem(headers, ejs_rows) if ejs_rows else None
+            if ejs_columns:
+                errors.append(ejs_columns)
     
     except Exception as e:
         errors.append(f"Error reading CSV: {str(e)}")
@@ -1668,12 +1723,293 @@ def parent_level_problem(parent_ref_id: str, record) -> Optional[str]:
     set's own file record, or any other series' file-level grouping - so
     the level must be exactly "file". A missing, malformed or differently
     spelled level is refused the same way, never assumed. A level gate
-    only: whether the grouping belongs to the item's episode is not checked.
-    The reason is fixed text; nothing from the server is quoted."""
+    only: where the grouping sits is ejs_parent_problem's job (EJS rows and
+    parents in an EJS branch). The reason is fixed text; nothing from the
+    server is quoted."""
     level = record.get("level") if isinstance(record, dict) else None
     if level == "file":
         return None
     return f"Parent {parent_ref_id} is not a file-level record"
+
+
+# ── T-162: the EJS rule (Ebony/Jet Showcase and Celebrity Showcase) ─────────
+# The two programme series, recognized by ref_id - stable when a title is
+# edited (production export of 2026-09-02; the sandbox, refreshed from
+# production, carries the same ref_ids) - or by their title. Either way the
+# series record must then carry exactly this title, at series level, at the
+# top of the resource. Sub-Series EJS marks both programmes.
+PROGRAMMES = {
+    col.SHOWCASE: {"name": "Ebony/Jet Showcase",
+                   "title": "Ebony/Jet Showcase, TV series",
+                   "ref_id": "db34975c05ef13b590c59d5dd7e7a4a1"},
+    col.CELEBRITY_SHOWCASE: {"name": "Ebony/Jet Celebrity Showcase",
+                             "title": "Ebony/Jet Celebrity Showcase, TV series",
+                             "ref_id": "20c5309c149f71d953b10a6b44923687"},
+}
+EJS_SUB_SERIES = "EJS"
+EJS_FILE_TYPES = ("Edited", "Raw", "Promo")
+# Groupings inside a programme that hold no episode (owner, 2026-11-28): a
+# file record titled exactly this, directly under either programme series
+# or directly under a Showcase season. Rows under them are not read for an
+# episode or a File Type - this route places no tape in an episode.
+NON_EPISODE_GROUPINGS = ("Segment Reels", "Production Elements")
+ANCESTRY_MAX_DEPTH = 12        # the same cap the plan's path display uses
+_BOTH_PROGRAMMES = object()    # a chain that reaches both programme series
+_SEASON_RE = re.compile(r"season [1-9]")
+
+
+def _fold(text: str) -> str:
+    """A title as the EJS rule compares it: trimmed, case ignored."""
+    return text.strip().casefold()
+
+
+def _ancestry_entry(uri: str, record) -> Optional[Dict]:
+    """One validated ancestry record, or None when it is malformed: not a
+    record, not the uri requested, outside this repository or resource, a
+    title, level or ref_id that is not text, or a parent link that is not
+    an archival object in this repository."""
+    if (not isinstance(record, dict) or record.get("uri") != uri
+            or not in_repository(uri, "archival_objects")):
+        return None
+    resource = record.get("resource")
+    if not isinstance(resource, dict) or resource.get("ref") != aspace_client.RESOURCE_URI:
+        return None
+    title, level, ref_id = record.get("title"), record.get("level"), record.get("ref_id")
+    if not (isinstance(title, str) and isinstance(level, str)
+            and isinstance(ref_id, str) and ref_id):
+        return None
+    parent = record.get("parent")
+    if parent is None:
+        parent_ref = None
+    elif isinstance(parent, dict) and in_repository(parent.get("ref"), "archival_objects"):
+        parent_ref = parent["ref"]
+    else:
+        return None
+    display = record.get("display_string")
+    return {"uri": uri, "ref_id": ref_id, "title": title, "level": level,
+            "display": display if isinstance(display, str) and display else (title or uri),
+            "parent": parent_ref}
+
+
+def parent_ancestry(client: ArchivesSpaceClient, parent_ref_id: str, parent_uri: str,
+                    parent_record, cache: Dict) -> Tuple[Optional[List[Dict]], Optional[str]]:
+    """(chain, None) - the parent and every record above it, parent first -
+    or (None, problem) when that chain cannot be read in full (T-162).
+
+    Starts from the record find_parent fetched; each ancestor is read with
+    client.get and validated (_ancestry_entry) before its own parent link is
+    followed, up to the record with no parent. A failed read, a malformed
+    record, a loop or more than ANCESTRY_MAX_DEPTH records refuses the row,
+    whatever its series: a chain that cannot be read cannot show the parent
+    is outside the EJS branches. `cache` (uri -> validated entry) is shared
+    by the plan's rows; each write-time check passes a new one, so nothing
+    read for an earlier row is reused as proof. Problems are fixed text;
+    nothing from the server is quoted."""
+    chain, seen = [], set()
+    uri, record = parent_uri, parent_record
+    while True:
+        if uri in seen:
+            return None, f"The ancestry of parent {parent_ref_id} loops - check the hierarchy"
+        if len(chain) >= ANCESTRY_MAX_DEPTH:
+            return None, (f"The ancestry of parent {parent_ref_id} is deeper than "
+                          f"{ANCESTRY_MAX_DEPTH} records - check the hierarchy")
+        seen.add(uri)
+        entry = cache.get(uri) if record is None else None
+        if entry is None:
+            if record is None:
+                try:
+                    record = client.get(uri)
+                except Exception:
+                    record = None
+                if record is None:
+                    return None, (f"The ancestry of parent {parent_ref_id} could not be "
+                                  f"read (retry later)")
+            entry = _ancestry_entry(uri, record)
+            if entry is None:
+                return None, f"The ancestry of parent {parent_ref_id} is malformed"
+            cache[uri] = entry
+        chain.append(entry)
+        if entry["parent"] is None:
+            return chain, None
+        uri, record = entry["parent"], None
+
+
+def ancestry_path(chain: List[Dict]) -> str:
+    """'Series > Season > Episode > Edited' for the plan's under: line, from a
+    validated chain - the same text record_path gives for it."""
+    return " > ".join(entry["display"] for entry in reversed(chain))
+
+
+def _programme_branch(chain: List[Dict]):
+    """The programme whose series is in the chain (by ref_id or title), None
+    when neither is, or _BOTH_PROGRAMMES."""
+    found = {key for entry in chain for key, p in PROGRAMMES.items()
+             if entry["ref_id"] == p["ref_id"] or _fold(entry["title"]) == _fold(p["title"])}
+    if len(found) > 1:
+        return _BOTH_PROGRAMMES
+    return found.pop() if found else None
+
+
+def _root_problem(entry: Dict, key: str) -> Optional[str]:
+    """Why a record placed as programme `key`'s series is not that series
+    record exactly as expected (ref_id, title, series level, top of the
+    resource), or None."""
+    p = PROGRAMMES[key]
+    if (entry["ref_id"] == p["ref_id"] and _fold(entry["title"]) == _fold(p["title"])
+            and entry["level"] == "series" and entry["parent"] is None):
+        return None
+    return (f"the {p['name']} series record is not as expected (ref ID {p['ref_id']}, "
+            f"title {p['title']!r}, series level, top of the resource) - check the hierarchy")
+
+
+def _is_season(entry: Dict, season: Optional[int] = None) -> bool:
+    """A Showcase season subseries ("Season N"; N given, or any of 1-9)."""
+    if entry["level"] != "subseries":
+        return False
+    title = _fold(entry["title"])
+    return title == f"season {season}" if season else _SEASON_RE.fullmatch(title) is not None
+
+
+def _non_episode_problem(chain: List[Dict], label: str) -> Optional[str]:
+    """Why a Segment Reels or Production Elements parent is not in an
+    approved place, or None: directly under either programme series, or
+    directly under a Showcase season directly under the Showcase series."""
+    above = chain[1:]
+    for key in PROGRAMMES:
+        if len(above) == 1 and _root_problem(above[0], key) is None:
+            return None
+    if (len(above) == 2 and _is_season(above[0])
+            and _root_problem(above[1], col.SHOWCASE) is None):
+        return None
+    return (f"a {label} parent is accepted only directly under the Ebony/Jet Showcase or "
+            f"Celebrity Showcase series, or directly under a Showcase season")
+
+
+_EPISODE_SHAPES = "a two-digit (Celebrity Showcase) or four-digit (Showcase) episode, or pilot"
+
+
+def _row_episode(row: Dict):
+    """((programme, episode, season), None) for an EJS row's one episode, or
+    (None, problem). jpc-fill's rule from the same code - the EJS Episode
+    cell when filled, else the title's episode; TBD or several episodes are
+    never overridden by the title; when both name one they must agree -
+    with one stricter step: a title whose episode cannot be read safely
+    (UNCLEAR) is refused even when the cell is filled. A title that names
+    no episode leaves the cell to decide."""
+    cell, cell_note = col.episode_cell_rule(row.get(col.EJS_EPISODE))
+    if cell_note:
+        if cell.casefold() == "tbd":
+            return None, (f"{col.EJS_EPISODE} is TBD - fill it in Airtable once the episode "
+                          f"is known, and pull again")
+        return None, f"{col.EJS_EPISODE} {cell!r} names more than one episode"
+    title_key, title_text = col.episode_from_title(row.get(col.TITLE))
+    if title_key is col.UNCLEAR:
+        return None, (f"the title's episode ({title_text!r}) is not a single episode "
+                      f"- correct the title")
+    title_episode = (col.episode_identity(title_text.split(None, 1)[1])
+                     if title_key is not None else None)
+    if cell:
+        cell_episode = col.episode_identity(cell)
+        if cell_episode is None:
+            return None, f"{col.EJS_EPISODE} {cell!r} is not {_EPISODE_SHAPES}"
+        if title_key is not None and title_episode != cell_episode:
+            return None, (f"{col.EJS_EPISODE} {cell} and the title's {title_text!r} "
+                          f"disagree - correct one of them")
+        return cell_episode, None
+    if title_key is None:
+        return None, f"no {col.EJS_EPISODE} and no episode in the title"
+    if title_episode is None:
+        return None, f"the title's {title_text!r} is not {_EPISODE_SHAPES}"
+    return title_episode, None
+
+
+def ejs_parent_problem(row: Dict, chain: List[Dict]) -> Optional[str]:
+    """Why an EJS row - or any row whose parent is in an EJS branch - may not
+    go under this parent, or None (T-162). Pure: reads the row and the
+    validated chain (parent first), nothing else.
+
+    A Sub-Series naming several series is refused for any row. Rows with
+    Sub-Series EJS, and rows whose parent is in either programme's branch,
+    must then be EJS rows inside a branch, and the parent must be:
+      - Segment Reels or Production Elements in an approved place (no
+        episode or File Type read); or
+      - the record titled like the row's ASpace File Type (Edited, Raw or
+        Promo) directly under the row's "Episode <n>" subseries - for Raw,
+        also a set's file record directly under that Raw record - with the
+        episode directly under "Season N" (N its first digit) directly under
+        the Showcase series, or for Celebrity Showcase directly under its
+        series.
+    Titles are trimmed and compared ignoring case; levels exactly; display
+    strings never. Rows of other series outside both branches: None."""
+    sub_series = (row.get(col.SUB_SERIES) or "").strip()
+    if "," in sub_series:
+        return (f"{col.SUB_SERIES} {sub_series!r} names more than one series (the tape is "
+                f"linked to more than one SOURCE record) - fix it in Airtable and pull again")
+    ejs_row = sub_series.casefold() == EJS_SUB_SERIES.casefold()
+    branch = _programme_branch(chain)
+    if branch is None and not ejs_row:
+        return None
+    if branch is _BOTH_PROGRAMMES:
+        return "the parent's ancestry holds both programme series - check the hierarchy"
+    if not ejs_row:
+        shown = repr(sub_series) if sub_series else "blank"
+        return (f"{col.SUB_SERIES} is {shown}, but the parent is in the "
+                f"{PROGRAMMES[branch]['name']} branch - set {col.SUB_SERIES} to "
+                f"{EJS_SUB_SERIES} (typed in Reformatting) and pull again")
+    if branch is None:
+        return (f"{col.SUB_SERIES} is {EJS_SUB_SERIES}, but the parent is not in the "
+                f"Ebony/Jet Showcase or Celebrity Showcase branch")
+
+    file_type = (row.get(col.FILE_TYPE) or "").strip()
+    label = next((g for g in NON_EPISODE_GROUPINGS if _fold(chain[0]["title"]) == _fold(g)),
+                 None)
+    if label is not None:
+        problem = _non_episode_problem(chain, label)
+        if problem is None:
+            return None
+        under_raw = len(chain) > 1 and _fold(chain[1]["title"]) == "raw"
+        if not (file_type.casefold() == "raw" and under_raw):
+            return problem                        # not a Raw set's record either
+
+    episode, problem = _row_episode(row)
+    if problem:
+        return problem
+    programme, number, season = episode
+    kind = next((t for t in EJS_FILE_TYPES if t.casefold() == file_type.casefold()), None)
+    if kind is None:
+        return (f"{col.FILE_TYPE} {file_type!r} is not Edited, Raw or Promo" if file_type
+                else f"{col.FILE_TYPE} is blank - it must be Edited, Raw or Promo")
+    name = PROGRAMMES[programme]["name"]
+    if programme != branch:
+        return (f"Episode {number} is an {name} episode, but the parent is in the "
+                f"{PROGRAMMES[branch]['name']} branch")
+
+    if _fold(chain[0]["title"]) == kind.casefold():
+        at = 1                                    # the grouping itself
+    elif (kind == "Raw" and len(chain) > 1 and _fold(chain[1]["title"]) == "raw"
+          and chain[1]["level"] == "file"):
+        at = 2                                    # a set's record directly under Raw
+    else:
+        at = None
+    target = f"the {kind} record directly under Episode {number}"
+    if kind == "Raw":
+        target += " (or a set's record directly under it)"
+    if at is None or at >= len(chain) or chain[at]["level"] != "subseries":
+        return f"parent is not {target}"
+    match = col._EPISODE_TITLE_RE.fullmatch(chain[at]["title"].strip())
+    if not match or col.episode_identity(match.group(1).strip()) != episode:
+        return f"parent is not {target}"
+
+    above = chain[at + 1:]
+    if programme == col.SHOWCASE:
+        if not above or not _is_season(above[0], season):
+            return f"Episode {number} is not under Season {season} of {name}"
+        if len(above) != 2:
+            return f"Season {season} is not directly under the {name} series"
+        return _root_problem(above[1], programme)
+    if len(above) != 1:
+        return f"Episode {number} is not directly under the {name} series"
+    return _root_problem(above[0], programme)
 
 
 def process_csv_row(row: Dict, row_num: int, client: ArchivesSpaceClient,
@@ -1762,8 +2098,15 @@ def process_csv_row(row: Dict, row_num: int, client: ArchivesSpaceClient,
         parent_lookup = client.find_parent(parent_ref_id)
         if parent_lookup.status == "found":
             # checked again here, before anything - container or item - is
-            # created for this row: the parent may have changed since the plan
+            # created for this row: the parent may have changed since the plan.
+            # The ancestry is read afresh for every row (a new cache): nothing
+            # read for the plan or an earlier row is proof for this one.
             problem = parent_level_problem(parent_ref_id, parent_lookup.record)
+            if problem is None:
+                chain, problem = parent_ancestry(client, parent_ref_id, parent_lookup.uri,
+                                                 parent_lookup.record, {})
+                if problem is None:
+                    problem = ejs_parent_problem(row, chain)
             if problem:
                 result["status"] = "error"
                 result["message"] = f"{problem} - row not processed"
@@ -2264,13 +2607,14 @@ def print_create_plan(rows: List[Dict], plan: Dict) -> Dict[str, int]:
 def _preflight_create_row(row_num: int, row: Dict, client: ArchivesSpaceClient,
                           problems: List, parent_cache: Dict = None,
                           plan: Dict = None, allow_existing: bool = False,
-                          path_cache: Dict = None):
+                          ancestry_cache: Dict = None):
     """Phase-1 check for ONE strict-create row. Every PREDICTABLE failure is
     caught here so an abort means nothing was written: the catalog number
-    must be verifiably new, the parent must exist at file level, the
-    extent type must be in the live vocabulary, and the top-container
-    indicator must not be ambiguous. Appends to `problems` on any issue. No
-    writes happen here.
+    must be verifiably new, the parent must exist at file level with an
+    ancestry that reads in full and, for EJS rows or parents in an EJS
+    branch, sit in the right place (ejs_parent_problem), the extent type
+    must be in the live vocabulary, and the top-container indicator must not
+    be ambiguous. Appends to `problems` on any issue. No writes happen here.
 
     Mirror image of _preflight_update_only_row: update-only aborts when a
     number is missing, strict create aborts when a number exists. Both treat
@@ -2323,7 +2667,7 @@ def _preflight_create_row(row_num: int, row: Dict, client: ArchivesSpaceClient,
     issues.extend(date_errors)
 
     parent_ref_id = (row.get(col.PARENT_REFID) or '').strip()
-    lookup = None
+    lookup = chain = None
     if not parent_ref_id:
         issues.append("Missing Parent RefID")
     else:
@@ -2338,6 +2682,12 @@ def _preflight_create_row(row_num: int, row: Dict, client: ArchivesSpaceClient,
             issues.append(f"Parent lookup failed for {parent_ref_id} ({lookup.problem})")
         else:
             problem = parent_level_problem(parent_ref_id, lookup.record)
+            if problem is None:
+                chain, problem = parent_ancestry(
+                    client, parent_ref_id, lookup.uri, lookup.record,
+                    ancestry_cache if ancestry_cache is not None else {})
+                if problem is None:
+                    problem = ejs_parent_problem(row, chain)
             if problem:
                 issues.append(problem)
 
@@ -2359,8 +2709,7 @@ def _preflight_create_row(row_num: int, row: Dict, client: ArchivesSpaceClient,
             "format": original_format,
             "scope": (row.get(col.DESCRIPTION) or '').strip(),
             "phystech": (row.get(col.PHYSTECH) or '').strip(),
-            "parent_path": record_path(client, lookup.uri, lookup.record,
-                                       path_cache if path_cache is not None else {}),
+            "parent_path": ancestry_path(chain),
             "container": "existing" if container else "new",
         }
 
@@ -2373,7 +2722,8 @@ def process_csv_file(filename: str, client: ArchivesSpaceClient,
 
     duplicate_mode 'create' (strict, the default): phase 1 preflights EVERY
     row before anything is written - catalog number verifiably new, parent
-    exists, extent type valid, container indicator unambiguous; if any row
+    exists at file level and (EJS rows) in its right place, extent type
+    valid, container indicator unambiguous; if any row
     fails, the entire run aborts with no writes. (Runtime API failures
     during phase 2 can still leave a partial create - those are surfaced
     in the report and the non-zero exit.) duplicate_mode 'skip' (--keep-going): the
@@ -2425,16 +2775,16 @@ def process_csv_file(filename: str, client: ArchivesSpaceClient,
     # Mirror of --update-only's resolve phase. Strict create aborts on any
     # problem; --keep-going refuses just those rows.
     print_status("info", f"Checking {len(rows)} row(s) before writing anything "
-                         f"(catalog number new, parent exists at file level, format valid, "
-                         f"container unambiguous)...")
+                         f"(catalog number new, parent exists at file level, EJS rows "
+                         f"in the right place, format valid, container unambiguous)...")
     problems = []
     plan = {}
-    parent_cache, path_cache = {}, {}
+    parent_cache, ancestry_cache = {}, {}
     for row_num, row in enumerate(rows, 1):
         try:
             _preflight_create_row(row_num, row, client, problems, parent_cache, plan=plan,
                                   allow_existing=(duplicate_mode == 'skip'),
-                                  path_cache=path_cache)
+                                  ancestry_cache=ancestry_cache)
         except Exception as e:
             logging.error(f"Preflight failed for row {row_num}: {e}")
             reason = f"Preflight error (malformed row or record): {e}"

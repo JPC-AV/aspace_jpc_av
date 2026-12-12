@@ -424,7 +424,9 @@ def main():
                   ("On hold", held, "attention"),
                   ("Open issue (not held)", issues, "attention")])
     shown = set(names.values())
-    missing = [c for c in col.REQUIRED_COLUMNS if c not in shown]
+    # Sub-Series is read by --create-records only (T-162), never by updates
+    missing = ([c for c in col.REQUIRED_COLUMNS if c not in shown]
+               + ([] if col.SUB_SERIES in shown else [col.SUB_SERIES]))
     if col.CATALOG not in shown:
         print()
         print_status("warning", f"The view has no {col.CATALOG} column - every import "

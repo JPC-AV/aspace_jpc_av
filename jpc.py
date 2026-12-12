@@ -658,6 +658,8 @@ COMMANDS = {
 
         • The CSV has every import column, no duplicate headers, no stray
           extra cells, and at least one row.
+        • It has a Sub-Series column, spelled exactly; a row with Sub-Series
+          EJS also needs EJS Episode and ASpace File Type columns.
         • Each JPC_AV_xxxxx is present, well formed (JPC_AV_ followed by
           digits) and appears only once in the file.
         • Each row has an ASpace Parent RefID.
@@ -670,6 +672,10 @@ COMMANDS = {
 
         • The JPC_AV_xxxxx is not already in ArchivesSpace.
         • The parent exists in this resource and is a file-level record.
+        • Every record above the parent can be read. An EJS row, or any row
+          whose parent is inside Ebony/Jet Showcase or Celebrity Showcase,
+          must have Sub-Series EJS and go under its own episode's Edited,
+          Raw or Promo record (or Segment Reels or Production Elements).
         • Original Format is a term in ArchivesSpace's extent list.
         • The item's AV Case container is not ambiguous.
         • The item is not on hold (ASpace Hold).
