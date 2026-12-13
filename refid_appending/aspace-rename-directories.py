@@ -352,18 +352,21 @@ def get_refid(client, query):
     Returns:
         tuple: (ref_id, archival_object_id, problem). problem is None only on
         a verified single match; otherwise it says WHY resolution failed
-        ("search failed...", "no record...", "N records...") so callers can
-        report accurately instead of conflating a transient search failure
-        with a genuinely missing record. Fail closed on any problem.
+        ("search failed...", "no item-level record...", "N item-level
+        records...") so callers can report accurately instead of conflating
+        a transient search failure with a genuinely missing record. A record
+        at another level (a file, a series) never counts, so the wording
+        names the item level. Fail closed on any problem.
     """
     lookup = client.find_archival_object(query, level="item")
     if lookup.status == "failed":
         return None, None, f"search failed - {lookup.problem}"
     if lookup.status == "none":
-        return None, None, "no record with this Component Unique Identifier in the resource"
+        return None, None, ("no item-level record with this Component Unique Identifier "
+                            "in the resource")
     if lookup.status == "multiple":
-        return None, None, (f"{lookup.count} records share this Component Unique Identifier "
-                            f"- clean up duplicates in ArchivesSpace first")
+        return None, None, (f"{lookup.count} item-level records share this Component Unique "
+                            f"Identifier - clean up duplicates in ArchivesSpace first")
 
     ref_id = lookup.record.get("ref_id")
     if not ref_id:
@@ -572,6 +575,10 @@ def modify_phystech_note(data, runtime):
     first phystech note (or a new phystech note is created), producing:
     phystech note > subnotes > Defined List > Item (Label: "Duration", Value: runtime)
 
+    Works on the record it is given - the planning copy - and writes
+    nothing: its log lines say "Would ...", because ArchivesSpace is only
+    changed later, if the run goes ahead and the update is accepted.
+
     Forward-facing only: this targets phystech notes. It deliberately does NOT
     remediate any Duration entry left in a scopecontent note by older runs — that
     cleanup is handled separately.
@@ -588,7 +595,7 @@ def modify_phystech_note(data, runtime):
         item["value"] = runtime
         updated += 1
     if updated:
-        logging.info(f"Updated {updated} Duration item(s) in place: {runtime}")
+        logging.info(f"Would update {updated} Duration item(s) in place: {runtime}")
         return data
 
     # No Duration anywhere yet - append a new defined list.
@@ -613,13 +620,13 @@ def modify_phystech_note(data, runtime):
         if note.get("type") == "phystech" and note.get("jsonmodel_type") == "note_multipart":
             # Existing phystech note - add the Duration defined list,
             # preserving any existing text (or other) subnotes.
-            logging.info("Found existing Physical Characteristics and Technical Requirements note - adding Duration defined list")
+            logging.info("Found existing Physical Characteristics and Technical Requirements note - would add a Duration defined list")
             note.setdefault("subnotes", []).append(duration_defined_list)
-            logging.info(f"Added Duration defined list to Physical Characteristics and Technical Requirements note: {runtime}")
+            logging.info(f"Would add Duration defined list to Physical Characteristics and Technical Requirements note: {runtime}")
             break
     else:
         # No phystech note exists - create a new one with just the duration
-        logging.info("No existing Physical Characteristics and Technical Requirements note found - creating new one")
+        logging.info("No existing Physical Characteristics and Technical Requirements note found - would create a new one")
         data["notes"].append({
             "jsonmodel_type": "note_multipart",
             "type": "phystech",
@@ -627,7 +634,7 @@ def modify_phystech_note(data, runtime):
             "publish": True,
             "subnotes": [duration_defined_list]
         })
-        logging.info(f"Created new Physical Characteristics and Technical Requirements note with Duration: {runtime}")
+        logging.info(f"Would create new Physical Characteristics and Technical Requirements note with Duration: {runtime}")
 
     return data
 
@@ -635,10 +642,12 @@ def set_extent_physical_details(data):
     """
     Fill BLANK physical_details fields with the collection default.
 
-    Never overwrites a non-blank value: deviations curated by staff in
-    ArchivesSpace (e.g. 'BW, silent', 'HD video, color, sound') must survive
-    reruns of this script. Overwriting unconditionally used to revert exactly
-    the manual corrections the README tells staff to make.
+    Works on the planning copy and writes nothing (its log line says
+    "Would set"). Never overwrites a non-blank value: deviations curated
+    by staff in ArchivesSpace (e.g. 'BW, silent', 'HD video, color,
+    sound') must survive reruns of this script. Overwriting
+    unconditionally used to revert exactly the manual corrections the
+    README tells staff to make.
 
     Args:
         data (dict): The original archival object JSON data.
@@ -662,7 +671,7 @@ def set_extent_physical_details(data):
     current = (extent.get("physical_details") or "").strip()
     if not current:
         extent["physical_details"] = PHYSICAL_DETAILS_DEFAULT
-        logging.info(f"Set physical_details to '{PHYSICAL_DETAILS_DEFAULT}' on blank extent")
+        logging.info(f"Would set physical_details to '{PHYSICAL_DETAILS_DEFAULT}' on blank extent")
         return data, 1
     if current != PHYSICAL_DETAILS_DEFAULT:
         logging.info(f"Keeping existing physical_details: '{current}' (not overwritten)")
@@ -1477,19 +1486,32 @@ def rename_and_update_directories(client, target_dir, dry_run=False, no_rename=F
             return 0
         FILE_LOG.info("Confirmed with yes - writing")
 
+    # Refused in the PLAN: left as they are (the PLAN said why), and
+    # recorded now, before anything is written, so a run that stops part
+    # way still counts each one as Failed with its reason - never as "not
+    # reached". Folders written below take their places among them, so
+    # RESULT keeps the folder order.
+    refused_ahead = []
+    for parent_path, directory, planned_prep, problem in planned:
+        if problem:
+            outcome = new_outcome(directory)
+            outcomes.append(outcome)
+            fail(outcome, problem, log=False)
+            refused_ahead.append(outcome)
+
     report["phase"] = "writing"
     show(print_section, "WRITING")
     for parent_path, directory, planned_prep, problem in planned:
         if problem:
-            # refused in the PLAN: left as it is (the PLAN said why)
-            outcome = new_outcome(directory)
-            outcomes.append(outcome)
-            fail(outcome, problem, log=False)
+            refused_ahead.pop(0)                 # recorded above
             continue
         if log_stopped():
             continue                             # not reached: nothing done to it
         outcome = new_outcome(directory)
-        outcomes.append(outcome)
+        ahead = len(outcomes)
+        if refused_ahead:        # by identity, not ==: two outcomes can hold the same values
+            ahead = next(i for i, o in enumerate(outcomes) if o is refused_ahead[0])
+        outcomes.insert(ahead, outcome)
         folder_heading(directory)
         try:
             run_one(parent_path, directory, outcome, planned_prep)

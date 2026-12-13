@@ -170,8 +170,8 @@ Fix what the reason names ([Checks before anything is written](#checks-before-an
 
 | Reason (in part) | What to do |
 |---|---|
-| no record with this Component Unique Identifier | Check the `JPC_AV_xxxxx` and `--env`; a new item needs its record first ([Importing and Updating Data](../data_import_export/IMPORTING_AND_UPDATING_DATA.md)) |
-| N records share this Component Unique Identifier | Clean up the duplicates in ArchivesSpace |
+| no item-level record with this Component Unique Identifier | Check the `JPC_AV_xxxxx` and `--env`; a new item needs its record first ([Importing and Updating Data](../data_import_export/IMPORTING_AND_UPDATING_DATA.md)) |
+| N item-level records share this Component Unique Identifier | Clean up the duplicates in ArchivesSpace |
 | search failed | Connection or server problem; run again |
 | no .mkv (or .mp4) file found, N media files found, does not match directory name | Fix the folder's contents; for an optical-disc batch, add `--mp4` |
 | no access_JPC_AV_xxxxx/ directory found | Incomplete optical-disc transfer, or `--mp4` used on an `.mkv` batch (check the `Media` line) |

@@ -19,6 +19,29 @@ show when it reached `main` or GitHub.
 
 ## Releases
 
+- **v5.4.2** (2026-12-12): `jpc-rename` reports refusals and prepared
+  changes accurately
+  - A folder whose catalog number has no item-level record is now refused
+    as "no item-level record with this Component Unique Identifier", and
+    duplicates as "N item-level records share ...". The tool has always
+    needed exactly one item-level record; the old wording read as if no
+    record had the number, even when a file-level record did
+  - A folder refused in the PLAN now counts as Failed, with its reason
+    under NEEDS ATTENTION, even when the run stops (for example with
+    Ctrl-C) before reaching it. It used to count as "not reached" and was
+    left out of NEEDS ATTENTION
+  - The log now says "Would set", "Would add", "Would create" or "Would
+    update" for the record changes worked out before a write. These lines
+    used to read as if the record had already changed, in dry runs,
+    cancelled runs and rejected updates too. A change is logged as made
+    only once ArchivesSpace accepts it ("ArchivesSpace record updated")
+  - Reporting only: which record matches, what is written to ArchivesSpace
+    and what is renamed are unchanged. The guide's refusal table uses the
+    new wording. No new options
+  - After pulling: existing editable installs (`python -m pip install -e .`)
+    need nothing reinstalled; reinstalling only refreshes the version
+    `python -m pip show jpc-av-tools` reports
+
 - **v5.4.1** (2026-12-12): `jpc-rename` copes with a folder or media file
   that disappears mid-run; `--rename-media` checks `_fixity.txt`
   - A folder or media file moved or removed during a run used to leave an
