@@ -144,7 +144,7 @@ JPC_AV_14180/
     └── JPC_AV_14180_access_manifest.json
 ```
 
-Only the `JPC_AV_xxxxx` folder itself is renamed; everything inside keeps its name, and no checksum manifest changes. Audio deliveries are not yet handled ([manual Appendix B](https://github.com/JPC-AV/documentation_jpc_av/blob/main/JPC_AV_Processing_Manual.md#appendix-b-open-questions-and-items-under-discussion)).
+Only the `JPC_AV_xxxxx` folder itself is renamed; everything inside keeps its name, the media file included, and no checksum manifest changes. Only the direct tool's `--rename-media` renames the media file ([Running the tool directly](#running-the-tool-directly)). Audio deliveries are not yet handled ([manual Appendix B](https://github.com/JPC-AV/documentation_jpc_av/blob/main/JPC_AV_Processing_Manual.md#appendix-b-open-questions-and-items-under-discussion)).
 
 ### Checks before anything is written
 
@@ -225,4 +225,4 @@ Its batch folder option is `-d PATH`. Run directly, it uses the only environment
 - `--single PATH [PATH ...]` - these `JPC_AV_xxxxx` folders themselves, in place of `-d`.
 - `--no-update` - rename only; no media file is read, nothing is written to the record. The renamed folder is skipped by every later run, so its record never gets a Duration from the tool. Use it only when the record is already complete.
 - `--no-rename` - update ArchivesSpace only; the folder keeps its name, so a later run selects it again.
-- `--rename-media` - also rename the media file to `JPC_AV_xxxxx_refid_<RefID>.mkv`. Only for `.mkv` batches (refused with `--mp4`, whose manifests record the inner names), and refused for a folder whose checksum manifest names the media file or cannot be read, since the rename would orphan that entry.
+- `--rename-media` - also rename the media file to `JPC_AV_xxxxx_refid_<RefID>.mkv`. Only for `.mkv` batches (refused with `--mp4`, whose manifests record the inner names). It checks only the checksum files directly in the item folder whose names end in `.md5`, `.sha1`, `.sha256`, `.sha512` or `_fixity.txt` (such as `JPC_AV_00001_fixity.txt`), and refuses the folder when one of them names the media file or cannot be read, since the rename would orphan that entry. It looks for the media file's exact name, with the same capitals, in UTF-8 (or plain ASCII) text: a manifest saved as UTF-16, or one that writes the name with different capitals, is not caught. Checksum lists inside subfolders, and files with other names, are not checked, and the tool changes no checksum file. If one of them names the media file, leave out `--rename-media` for that folder, so the media file keeps its name.

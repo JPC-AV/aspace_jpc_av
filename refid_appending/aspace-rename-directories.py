@@ -261,6 +261,7 @@ def get_colored_help():
     {C.GREEN}2.{C.RESET} Fills a blank extent physical_details with "{PHYSICAL_DETAILS_DEFAULT}"
        {C.DIM}(existing values kept; single-extent records only){C.RESET}
     {C.GREEN}3.{C.RESET} Renames the folder to JPC_AV_<digits>_refid_<ref_id>
+       (the folder only: the media file keeps its name unless --rename-media)
 
     A real run first shows the PLAN - every change, folder by folder - and
     writes only after you type yes; each folder is checked again just
@@ -269,7 +270,14 @@ def get_colored_help():
     timestamped log file."""),
         ("USAGE", f"""    {C.GREEN}${C.RESET} python3 aspace-rename-directories.py -d PATH [options]
     {C.GREEN}${C.RESET} python3 aspace-rename-directories.py --single PATH [PATH ...] [options]"""),
-        ("OPTIONS", render_options(TARGET_OPTIONS) + "\n" + render_options(OPTIONS)),
+        ("OPTIONS", render_options(TARGET_OPTIONS) + "\n" + render_options(OPTIONS) + """
+
+    --rename-media checks only the checksum files directly in the folder
+    (names ending .md5, .sha1, .sha256, .sha512 or _fixity.txt), and refuses
+    the folder when one of them names the media file or cannot be read.
+    Checksum lists in subfolders, or with other names, are not checked: if
+    one of them names the media file, leave out --rename-media so its name
+    stays as it is."""),
         ("MEDIA FORMAT", "one per run", f"""    .mkv {C.DIM}(default){C.RESET}  JPC_AV_00001/JPC_AV_00001.mkv
     --mp4           JPC_AV_14180/access_JPC_AV_14180/JPC_AV_14180.mp4
                     {C.DIM}only the top folder is renamed; --rename-media is refused{C.RESET}"""),
@@ -483,6 +491,29 @@ def find_media_file(dir_path, extensions=DEFAULT_MEDIA_EXTENSIONS, media_subdir=
                       f"alongside {', '.join(candidates)} - clean up the leftover "
                       f"from an earlier run first")
     if stamped and not candidates:
+        # An EMPTY stamped file is no media: an earlier version left its
+        # 0-byte placeholder under the new name when the media vanished
+        # mid-run. Restoring that name would put the placeholder where the
+        # media belongs - so say so, and delete nothing (empty alone does
+        # not prove it is that placeholder).
+        empty, unchecked = [], []
+        for f in stamped:
+            try:
+                if os.stat(os.path.join(search_dir, f)).st_size == 0:
+                    empty.append(f)
+            except OSError as e:
+                unchecked.append(f"{f}: {e.strerror or e}")
+        if empty:
+            return None, (f"only refid-stamped media present ({', '.join(stamped)}), and "
+                          f"{', '.join(empty)} {'is' if len(empty) == 1 else 'are'} empty "
+                          f"(0 bytes) - not the media, probably a placeholder left by an "
+                          f"earlier run. Do not restore its name: locate the actual media "
+                          f"file and verify it before retrying (nothing was deleted)")
+        if unchecked:
+            return None, (f"only refid-stamped media present ({', '.join(stamped)}), and "
+                          f"its size could not be checked ({'; '.join(unchecked)}) - make "
+                          f"sure it is the actual media, not an empty placeholder from an "
+                          f"earlier run, before restoring its name")
         return None, (f"only refid-stamped media present ({', '.join(stamped)}) - "
                       f"likely an interrupted earlier run; restore the original "
                       f"filename (remove the _refid_ suffix) and rerun")
@@ -1002,6 +1033,17 @@ def apply_folder(client, prep, outcome, fail, dry_run=False, no_update=False, no
                                       f"before rerunning.")
                             logging.error(manual)
                             uncertain = True
+                        except SourceGone:
+                            # the folder went, with the renamed media file in
+                            # it: the rollback did nothing, and SourceGone's
+                            # own message speaks only of the rollback, not of
+                            # the media rename that did happen
+                            manual = (f"MANUAL FIX NEEDED: the media file was not renamed "
+                                      f"back, because {new_mkv_path} is no longer there "
+                                      f"(moved or removed during the run). If it was moved, "
+                                      f"it still has its new name: once it is found, "
+                                      f"rename it back to {mkv_filename} before rerunning.")
+                            logging.error(manual)
                         except OSError as e2:
                             manual = (f"MANUAL FIX NEEDED: could not roll back media file "
                                       f"rename ({new_mkv_path}): {e2}. Rename it back to "
@@ -1522,13 +1564,16 @@ def print_rename_result(report, dry_run, elapsed=None, stopped=False, interrupte
         print(f"\n  {Colors.DIM}Time: {elapsed}{Colors.RESET}")
 
 
-CHECKSUM_MANIFEST_EXTENSIONS = (".md5", ".sha1", ".sha256", ".sha512")
+# Name endings, compared without regard to case. A *_fixity.txt is matched by
+# its contents only: its stem never equals the media's name (T-183).
+CHECKSUM_MANIFEST_EXTENSIONS = (".md5", ".sha1", ".sha256", ".sha512", "_fixity.txt")
 
 
 def checksum_manifests_naming(dir_path, media_filename):
-    """Checksum manifest files in dir_path whose contents reference the
-    media file by name (the standard `<hash>  <filename>` form, or a sidecar
-    named after the media). Returns their basenames, sorted.
+    """Checksum manifest files directly in dir_path (never in subfolders)
+    whose contents reference the media file by name (the standard
+    `<hash>  <filename>` form, or a sidecar named after the media). Returns
+    their basenames, sorted.
 
     Raises OSError if the folder cannot be listed or a manifest cannot be
     read: an inspection that could not complete is not "no manifests", and
@@ -1560,8 +1605,30 @@ class RenameUncertain(OSError):
 
 
 class PlaceholderLeft(OSError):
-    """Not renamed, but the empty placeholder this run created could not be
-    removed - it must be deleted by hand before a rerun."""
+    """Not renamed, but the empty placeholder this run created is, or may
+    be, left at the new name: it could not be removed, or could not be
+    checked once made - it must be dealt with by hand before a rerun."""
+
+
+class SourceGone(FileNotFoundError):
+    """Not renamed: the source is no longer at its path (moved or removed
+    by something else during the run), and nothing is left at the new
+    name."""
+
+
+def _own_placeholder(path, placeholder, is_dir):
+    """True only when path is still the placeholder this call created and
+    still empty: the same entry (device and inode, from lstat), the same
+    type, no size and nothing inside. An empty file or folder alone is not
+    proof - someone else's could sit at the name. Timestamps are not
+    compared: a share may report a new entry's times differently on a
+    second look, and only an empty entry is ever removed.
+    Raises OSError when path cannot be checked: that is not "gone" either."""
+    now = os.lstat(path)
+    if ((now.st_dev, now.st_ino) != (placeholder.st_dev, placeholder.st_ino)
+            or stat.S_IFMT(now.st_mode) != stat.S_IFMT(placeholder.st_mode)):
+        return False
+    return os.listdir(path) == [] if is_dir else now.st_size == 0
 
 
 def rename_no_overwrite(src, dst):
@@ -1576,43 +1643,91 @@ def rename_no_overwrite(src, dst):
     placeholder this call just created; a collision raises FileExistsError
     before anything moves.
 
+    A source that is not there is refused before anything is created
+    (SourceGone): it is not a file to make a placeholder for. A placeholder
+    that cannot be checked once made is left in place, unproven, and named
+    (PlaceholderLeft); no rename is tried.
+
     If the rename reports failure, the placeholder is removed ONLY when the
-    destination is provably still that placeholder (same inode, empty) and
-    the source is still in place. On a network filesystem a rename can
-    complete and still report an error (rename(2), BUGS); in that case the
+    destination is provably still that placeholder (_own_placeholder) -
+    then the rename cannot have landed, since a landed rename puts the
+    source's own entry at dst. With the source still in place, the
+    original error is raised; with the source gone (moved away by
+    something else), SourceGone says so. On a network filesystem a rename
+    can complete and still report an error (rename(2), BUGS); then the
     source is gone and dst holds the media, so dst is preserved and the
-    error says the outcome is uncertain rather than "nothing changed".
+    error says the outcome is uncertain rather than "nothing changed". A
+    path that cannot be checked is never taken as gone: whenever the
+    source's whereabouts or the placeholder's identity is unknown, dst is
+    left in place and the error (RenameUncertain) says what to check.
     """
-    is_dir = os.path.isdir(src)
+    try:
+        is_dir = stat.S_ISDIR(os.stat(src).st_mode)   # follows a link, as isdir() did
+    except FileNotFoundError as e:
+        raise SourceGone(f"{src} is no longer there (moved or removed during the run) "
+                         f"- it was not renamed, and nothing was created at {dst}; "
+                         f"find where it went before rerunning") from e
+    except OSError as e:
+        raise OSError(f"{src} could not be checked before the rename "
+                      f"({e.strerror or e}) - it was not renamed, and nothing was "
+                      f"created at {dst}; check it before rerunning") from e
     if is_dir:
         os.mkdir(dst)                       # FileExistsError if dst is taken
     else:
         os.close(os.open(dst, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
-    placeholder = os.stat(dst)
+    try:
+        placeholder = os.lstat(dst)
+    except OSError as e:
+        # No rename was tried, so src is where it was; but the new entry
+        # cannot be shown to be this call's own, so it is not removed.
+        what = "folder" if is_dir else "file"
+        raise PlaceholderLeft(f"{src} was not renamed: an empty placeholder {what} was "
+                              f"created at {dst} to reserve the new name, but could not be "
+                              f"checked afterwards ({e.strerror or e}), so it was not "
+                              f"removed and may still be there - inspect {dst} before "
+                              f"rerunning (a rerun is refused while anything is at that "
+                              f"name)") from e
     try:
         os.rename(src, dst)                 # replaces our own placeholder only
     except OSError as e:
-        if not os.path.lexists(src):
-            raise RenameUncertain(f"{e}; but {src} is gone, so the rename may have "
-                          f"completed anyway - {dst} was left in place; "
-                          f"check it before rerunning") from e
         try:
-            now = os.stat(dst)
-            still_placeholder = (
-                (now.st_dev, now.st_ino) == (placeholder.st_dev, placeholder.st_ino)
-                and (os.listdir(dst) == [] if is_dir else now.st_size == 0))
-        except OSError:
-            still_placeholder = False
-        if not still_placeholder:
+            os.lstat(src)
+            src_state = "here"
+        except FileNotFoundError:
+            src_state = "gone"
+        except OSError as e_src:
+            src_state = f"could not be checked ({e_src.strerror or e_src})"
+        try:
+            own, dst_state = _own_placeholder(dst, placeholder, is_dir), None
+        except OSError as e_dst:
+            own, dst_state = False, f"could not be checked ({e_dst.strerror or e_dst})"
+        if src_state not in ("here", "gone"):
+            raise RenameUncertain(f"{e}; and {src} {src_state}, so where it is now is "
+                          f"unknown - {dst} was left in place; check both before "
+                          f"rerunning") from e
+        if not own and src_state == "gone":
+            why = dst_state or "is not the empty placeholder this run created"
+            raise RenameUncertain(f"{e}; but {src} is gone and {dst} {why}, so the "
+                          f"rename may have completed anyway - {dst} was left in "
+                          f"place; check it before rerunning") from e
+        if not own:
             raise RenameUncertain(f"{e}; {dst} no longer looks like the empty placeholder "
                           f"this run created, so it was left in place - check it "
                           f"before rerunning") from e
+        reason = (e if src_state == "here" else
+                  f"{src} is no longer there (moved or removed during the run) - "
+                  f"it was not renamed")
         try:
             (os.rmdir if is_dir else os.unlink)(dst)
         except OSError as e2:
-            raise PlaceholderLeft(f"{e}; and the empty placeholder left at {dst} could "
-                          f"not be removed ({e2}) - delete it by hand before "
+            also = "" if src_state == "here" else f", and find where {src} went,"
+            raise PlaceholderLeft(f"{reason}; and the empty placeholder left at {dst} could "
+                          f"not be removed ({e2}) - delete it by hand{also} before "
                           f"rerunning") from e
+        if src_state == "gone":
+            raise SourceGone(f"{reason}, and the empty placeholder this run created at "
+                             f"{dst} was removed; find where it went before "
+                             f"rerunning") from e
         raise
 
 

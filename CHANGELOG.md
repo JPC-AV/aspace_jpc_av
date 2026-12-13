@@ -19,6 +19,41 @@ show when it reached `main` or GitHub.
 
 ## Releases
 
+- **v5.4.1** (2026-12-12): `jpc-rename` copes with a folder or media file
+  that disappears mid-run; `--rename-media` checks `_fixity.txt`
+  - A folder or media file moved or removed during a run used to leave an
+    empty file under its new `_refid_` name, reported as a rename that "may
+    have completed". If it is already missing when first checked, before
+    its new name is reserved, nothing is now created: the failure says it
+    was not renamed and to find where it went. A record update already
+    made stays counted (partly done)
+  - If it goes after its new name is reserved, the empty placeholder is
+    removed only when it is provably this run's own (the same entry, still
+    empty). If that cannot be shown, or the placeholder cannot be checked
+    once made, it is left in place and named for inspection. If the folder
+    goes after its media file was renamed, the message says the media keeps
+    its new name and to rename it back once found
+  - A rerun that finds only an empty `_refid_` media file, as earlier
+    versions could leave, no longer says to restore its name: it says to
+    locate and verify the actual media first, and deletes nothing
+  - `--rename-media` (direct script only) now also checks files ending
+    `_fixity.txt`, in any capitals, beside `.md5`, `.sha1`, `.sha256` and
+    `.sha512`, and refuses the folder when one names the media file or
+    cannot be read. Limits: only files directly in the item folder; other
+    names, plain `fixity.txt` included, are not checked; and when reading
+    a manifest, it finds only the media file's exact name, same capitals,
+    in UTF-8 or ASCII text (UTF-16 is not caught). A `.md5`, `.sha1`,
+    `.sha256` or `.sha512` sidecar named after the media file
+    (`JPC_AV_00001.mkv.md5`) still counts by its name alone. Checksum files
+    are never changed
+  - The help and the guide now give the five name endings and the
+    top-level limit, and say that a folder-only run leaves the media file's
+    name as it is; the guide also gives the reading limits. No new options.
+    Tested only on a local disk, not on network shares or exFAT/FAT drives
+  - After pulling: existing editable installs (`python -m pip install -e .`)
+    need nothing reinstalled; reinstalling only refreshes the version
+    `python -m pip show jpc-av-tools` reports
+
 - **v5.4.0** (2026-12-12): Check parent placement for Ebony/Jet Showcase and
   Celebrity Showcase tapes
   - `jpc-import` create runs now catch a tape from either show placed under
