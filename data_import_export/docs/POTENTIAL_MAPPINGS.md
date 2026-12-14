@@ -94,7 +94,6 @@ Fields marked with 📼 are embedded in the Matroska (.mkv) container as key:val
 | **ASpace File Type** | "Edited", "Raw", "Promo" | Internal tracking: workflow |
 | **ASpace Item Record Created** | "No", "Yes" | Internal tracking: workflow |
 | **ASpace Item Record Published** | (empty) | Internal tracking: workflow |
-| **ASpace Parent Record Created** | (empty) | Internal tracking: workflow |
 | **Date Tape/Case Photographed** | (empty) | Internal tracking: workflow |
 | **Digitized** | "Yes", "Not Yet" | Internal tracking: workflow |
 | **Empty Parent RefID** | "Empty", "Not Empty" | Internal tracking: workflow |
