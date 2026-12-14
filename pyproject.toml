@@ -21,7 +21,7 @@ description = "jpc- commands for the JPC AV ArchivesSpace workflow"
 authors = [{ name = "Bleakley McDowell" }, { email = "bleakleym@gmail.com" }]
 requires-python = ">=3.9"
 dependencies = ["requests>=2.32.4"]
-license = "Unlicense"
+license = "CC0-1.0"
 license-files = ["LICENSE"]
 
 [project.urls]
