@@ -1266,12 +1266,19 @@ COMMANDS = {
                     "you type yes"),
         "script": "refid_appending/aspace-rename-directories.py",
         "input": ("--directory", "PATH", "The folder holding the digitized JPC_AV_xxxxx folders; "
-                  "folders already renamed are skipped"),
+                  "folders whose names already carry a RefID are skipped unless "
+                  "--check-stamped is given"),
         "base": lambda value: ["-d", value],
-        "extras": {"--dry-run": None, "--mp4": None, "--no-color": None},
+        "extras": {"--dry-run": None, "--check-stamped": None, "--mp4": None,
+                   "--no-color": None},
         # a rename dry run shows each folder's outcome, not a PLAN
-        "extra_help": {"--dry-run": "Preview only: check every folder and show what would "
-                                    "change - nothing is written or renamed"},
+        "extra_help": {"--dry-run": "Preview only: check every selected folder and show what "
+                                    "would change - nothing is written or renamed",
+                       "--check-stamped": "Also take in the folders whose names already "
+                                          "carry a RefID: each RefID is checked against "
+                                          "ArchivesSpace first, then they are previewed or "
+                                          "updated like the others, keeping their names (see "
+                                          "HOW IT WORKS)"},
         # the tool's other options stay on the direct command (see RUNS)
         "elsewhere": {"--rename-media": DIRECT_ONLY, "--rename-mkv": DIRECT_ONLY,
                       "--no-update": DIRECT_ONLY, "--no-rename": DIRECT_ONLY,
@@ -1311,9 +1318,32 @@ COMMANDS = {
 {jpc_av_definition}
 
       Only the folders directly inside --directory are checked - nothing
-      deeper - and only those named exactly JPC_AV_ followed by digits.
-      Folders already renamed (JPC_AV_xxxxx_refid_...) do not match, so a
-      rerun skips them. A symlinked folder is refused; use the real folder.
+      deeper - and only those named exactly JPC_AV_ followed by digits. A
+      symlinked JPC_AV_xxxxx folder is refused; use the real folder.
+
+      A folder whose name already carries a RefID
+      (JPC_AV_xxxxx_refid_<RefID>) is skipped without checking its record or
+      media, unless --check-stamped is given (below). RESULT counts these
+      folders and the log names them. The name alone does not show which
+      ArchivesSpace the RefID came from, or that the record is complete.
+      Any other entry whose name starts JPC_AV_ (a misspelled or damaged
+      name, a file, or a file or symlink named like a stamped folder) is
+      listed in RESULT as not recognized and left alone. If a disk or
+      permission error prevents checking a JPC_AV_xxxxx entry's type, it
+      counts as selected and failed. An unchecked stamped entry is listed
+      under Not recognized, and the unstamped folder for the same
+      JPC_AV_xxxxx is refused; with --check-stamped, it stops the run
+      instead (below). A name with a trailing space or an unusual
+      character is shown in quotes, with that character made visible.
+
+      A JPC_AV_xxxxx folder is refused when a folder for the same
+      JPC_AV_xxxxx, already carrying a RefID, sits beside it: the tool
+      cannot tell which one is right, so no runtime is read and nothing is
+      changed for that item, and the others go ahead (with
+      --check-stamped, their RefIDs are still looked up first). RESULT
+      names every folder involved. Compare them before running again: a
+      rename that failed part way may have left a placeholder, and that
+      run's log says how to recover.
 
       Each folder must hold exactly one media file named after the folder.
       A JPC_AV_00002.mkv inside JPC_AV_00001/ is refused, never measured.
@@ -1353,8 +1383,8 @@ COMMANDS = {
       .mp4 - and no checksum manifest is changed.
 
     {bold}Checks before anything is written{reset}
-      Every folder is checked first, reading only. A folder that fails a
-      check is refused and left as it is; the other folders go ahead:
+      Every selected folder is checked first, reading only. A folder that
+      fails a check is refused and left as it is; the others go ahead:
 
         • Its JPC_AV_xxxxx matches exactly one item record in the resource,
           and that record has a valid RefID.
@@ -1367,8 +1397,8 @@ COMMANDS = {
           record.
 
     {bold}Dry run and real run{reset}
-      --dry-run checks every folder and shows each one's outcome ("Would
-      update ArchivesSpace record", "Would rename directory") and a
+      --dry-run checks every selected folder and shows each one's outcome
+      ("Would update ArchivesSpace record", "Would rename directory") and a
       "FOLDERS - dry run" summary. Nothing is written to ArchivesSpace and
       nothing is renamed; the log is saved.
 
@@ -1395,7 +1425,81 @@ COMMANDS = {
       update is not rolled back if the folder rename fails.
 
       Ctrl-C while writing stops the run. RESULT shows what each folder
-      reached; one interrupted mid-write has an unknown outcome.""",
+      reached; one interrupted mid-write has an unknown outcome.
+
+    {bold}Checking stamped folders: --check-stamped{reset}
+      --check-stamped also takes in the folders whose names already carry a
+      RefID, beside the ordinary ones, so a stamped folder whose record
+      still lacks its runtime or the physical details fill can get it - for
+      example one stamped by a sandbox run or a rename-only run. Preview
+      first, then run the same command without --dry-run:
+
+        {command}jpc-rename --directory PATH --env production --check-stamped --dry-run{reset}
+        {command}jpc-rename --directory PATH --env production --check-stamped{reset}
+
+      First, before any runtime is read, every RefID stamp in the
+      selection - in a folder name or a media file name - is checked. Some
+      fail on their names alone, with no lookup: a misshapen stamp, or a
+      media file whose stamp names a different JPC_AV_xxxxx from its
+      folder's. A stamped entry whose type cannot be checked fails too.
+      Each remaining stamp is looked up in ArchivesSpace by its
+      JPC_AV_xxxxx and fails if it does not match its item record or cannot
+      be confirmed (no item record, several, a failed search, a record
+      without a valid RefID). If any stamp fails, the whole run stops:
+      "STOPPED BEFORE WRITING" lists each one, with both RefIDs when they
+      are known. Nothing is measured, written or renamed (see NEXT STEPS).
+      An unstamped media file named for another JPC_AV_xxxxx is not part of
+      this check: it refuses only its own folder.
+
+      When every RefID matches, each folder is checked as in any run; the
+      ordinary ones are handled as without the flag. A stamped folder keeps
+      its name, and its media file keeps its own ("Folder name kept"):
+      JPC_AV_xxxxx.mkv or JPC_AV_xxxxx_refid_<RefID>.mkv, or with --mp4 the
+      access copy access_JPC_AV_xxxxx/JPC_AV_xxxxx.mp4. Its record is
+      compared, and updated, by the same rules as any other: "Would update
+      ArchivesSpace record" means it still lacks this runtime or the
+      physical details fill; "Record already up to date" means no automatic
+      change is due. That does not show that every field is filled: a record
+      with several extents, or none, never gets the physical details fill,
+      so review those by hand. A folder that fails only its own check is
+      refused and the others go ahead, as in any run. Two folders for one
+      JPC_AV_xxxxx are both refused, after any visible RefID stamps are
+      checked; neither runtime is read.
+
+      In a real run, the PLAN shows every folder - a stamped one with
+      "Folder name kept" - and asks once for yes. A folder with nothing to
+      change is read once, while planning, and not processed again; when
+      no folder needs a change, nothing is asked. After yes, each approved
+      folder is checked again just before its change: that it is still there
+      and still a folder, not a symlink; its media file names; its record
+      and runtime. A folder whose plan no longer holds is refused, and the
+      others go ahead.
+
+      After the RefID check, the run stops at the item where an identity
+      that was confirmed is lost: a stamped folder whose record's lookup
+      or fetch fails or gives another record, or that can no longer be
+      checked; or a media file, in any folder, whose RefID stamp cannot be
+      confirmed. A lookup or fetch that fails for an ordinary folder only
+      refuses that folder, as in any run. In a preview, the previews
+      already done stand. While planning, no PLAN is shown and nothing is
+      written or renamed. After yes, the changes made before it stand -
+      nothing is rolled back - and RESULT says so. Not reached counts only
+      the work not yet started: a later folder already shown as up to date
+      or refused stays so.
+
+      A matching RefID shows that the folder belongs to that item record.
+      It cannot show which ArchivesSpace stamped the folder: the sandbox
+      is copied from production, so the records they share have the same
+      RefIDs. That is why each record is compared as well.
+
+      Each stamped folder that gets past the RefID check has its record
+      looked up again and its media file read - in a real run twice when
+      it has a change: for the PLAN, and again just before the change - so
+      a batch with many stamped folders takes considerably longer than an
+      ordinary run. If two folders claim the same JPC_AV_xxxxx, the tool
+      checks any visible RefID stamps and measures neither folder; nothing
+      is measured after a stop at the RefID check, nor for a folder whose
+      media cannot be listed.""",
             "output": """    jpc-rename changes the records in ArchivesSpace and the folder names on
     disk (see HOW IT WORKS). It saves no report file - the log is the
     run's record:
@@ -1408,9 +1512,13 @@ COMMANDS = {
     After folder processing, RESULT shows:
 
       • FOLDERS counts each folder once: done, already up to date, partly
-        done, failed, outcome unknown, or not reached.
+        done, failed, outcome unknown, or not reached. Apart from those,
+        it counts the folders skipped because their names already carry a
+        RefID (none with --check-stamped), and lists any other JPC_AV_
+        entries it did not recognize.
       • CHANGES MADE counts the records updated and the folders renamed (a
-        dry run: WOULD CHANGE).
+        dry run: WOULD CHANGE; with --check-stamped, also the stamped
+        folders that kept their names and did not fail).
       • NEEDS ATTENTION appears only when a folder needs a person: what was
         done to it, and the problem.
 
@@ -1420,18 +1528,31 @@ COMMANDS = {
 
     jpc-rename never changes Airtable.""",
             "next_steps": """    {bold}After a dry run{reset}
-      If every folder shows what you expect, run the real rename on the same
-      folder, with the same --env as the dry run:
+      Targets selected should be the number of JPC_AV_xxxxx folders you
+      expect to process: those whose names carry no RefID yet, including
+      any the run refuses - with --check-stamped, the stamped folders too.
+      Already stamped (skipped) and Not recognized are counted apart from
+      it.
+
+      If every selected folder shows what you expect, run the real rename
+      on the same folder, with the same --env as the dry run:
 
       {command}jpc-rename --directory PATH --env ENV{reset}
 
       Replace {bold}ENV{reset} with the dry run's environment (production or
       sandbox) - sandbox only on copies of the folders (see ENVIRONMENT).
-      The real run shows the PLAN before asking for yes.
+      The real run shows the PLAN before asking for yes. Without
+      --check-stamped it skips the folders whose names already carry a
+      RefID. After a --check-stamped dry run, keep --check-stamped - and
+      --mp4 for discs - in the real run, or what it showed for the stamped
+      folders is not applied:
+
+      {command}jpc-rename --directory PATH --env ENV --check-stamped{reset}
 
     {bold}Refused folders{reset}
       A refused folder is left as it is. Fix what the reason names, then
-      run again - folders already renamed are skipped:
+      run again - a run without --check-stamped skips the folders whose
+      names carry a RefID; with it, they are checked again:
 
         • No record, or several - create the record (jpc-import), or clean
           up the duplicates in ArchivesSpace.
@@ -1443,12 +1564,76 @@ COMMANDS = {
         • Changed after the PLAN - run again to see its current changes.
         • Search failed - a connection or server problem; run again.
 
+    {bold}Not recognized{reset}
+      These are left alone and their records are not checked. Find out
+      what each one is before renaming or moving it.
+
+    {bold}If --check-stamped stops{reset}
+      "STOPPED BEFORE WRITING" lists each RefID that could not be
+      confirmed. Nothing was measured, written or renamed.
+
+        1. Leave the folder and media file names as they are.
+        2. "The ArchivesSpace search failed": a connection or server
+           problem. Run the same command again once it is back.
+        3. "RefID mismatch": check the --env of this run and of the run
+           that stamped the folder. A sandbox run stamps sandbox RefIDs,
+           which may not match production.
+        4. In the ArchivesSpace staff interface of the environment you
+           meant, search for the item's Component Unique Identifier
+           (JPC_AV_xxxxx) and compare its RefID with the RefID in the
+           folder name or media file name that the stop names - both, when
+           it names both.
+        5. The log names every RefID checked and what was found.
+        6. To go on with the ordinary folders meanwhile - only when every
+           JPC_AV_xxxxx the stop names, in a folder name or a media file
+           name, has its own folder named JPC_AV_xxxxx_refid_<RefID> in the
+           same --directory - run jpc-rename on that --directory without
+           --check-stamped: stamped folders are then skipped, unread, and a
+           folder beside a stamped folder for the same JPC_AV_xxxxx is
+           still refused. A media file in a stamped folder may be stamped
+           for another JPC_AV_xxxxx: that number needs its own stamped
+           folder there too.
+        7. Otherwise - a stop from the direct tool's --single (its paths
+           can be in different folders, and a --directory run does not see
+           a stamped folder in another), a "Malformed RefID stamp", a
+           stamped media file in a folder whose name has no RefID, a
+           JPC_AV_xxxxx without its own stamped folder, or any doubt - do
+           not run without --check-stamped: it does not protect that
+           JPC_AV_xxxxx. Leave out every JPC_AV_xxxxx the stop names,
+           wherever its folders are, and go on only with the folders of
+           other JPC_AV_xxxxx, as in step 8.
+        8. To go on with chosen folders, run the direct command (RUNS)
+           from the tools repository folder (cd ~/github/jpc/aspace_jpc_av),
+           with one --single followed by all their full paths (PATH; put a
+           path with spaces in quotes), the --env you intend, and --mp4 for
+           discs - first as a preview, then without --dry-run to update
+           them, once the preview is checked:
+
+             {command}python3 refid_appending/aspace-rename-directories.py --single PATH --env production --check-stamped --dry-run{reset}
+             {command}python3 refid_appending/aspace-rename-directories.py --single PATH --env production --check-stamped{reset}
+
+        9. Try the sandbox only on disposable copies of the folders.
+
+      A run can also stop later, at an item whose identity can no longer
+      be confirmed: it says so after RESULT. A preview, or a run stopped
+      while planning, wrote nothing. After yes, the changes made before
+      the stop stand - nothing is rolled back: check the folders RESULT
+      shows as done, partly done or of unknown outcome against the log,
+      ArchivesSpace and the disk; follow steps 1-5 for the item it names.
+      Then run again: jpc-rename without --check-stamped skips the folders
+      renamed so far, and with it checks them again (leave it out only as
+      step 6 allows). With the direct tool's --single, give each folder's
+      current path - a renamed folder has a new name - or only the folders
+      not yet done.
+
     {bold}Multi-title discs{reset}
       A manual exception: jpc-rename refuses a multi-title disc every time,
       so running it again never finishes one. Enter its Duration by hand
-      (manual 4.D.iv), and its Physical Details if blank. Then rename just
-      that folder with the direct tool, which with --no-update reads no
-      media file and changes no record.
+      (manual 4.D.iv), and its Physical Details if blank. Then, if the
+      folder's name carries no RefID yet, rename just that folder with the
+      direct tool, which with --no-update reads no media file and changes
+      no record (a folder already stamped needs no rename; the command
+      refuses it).
       From the tools repository folder:
 
         {command}cd {repo}{reset}
@@ -1492,19 +1677,23 @@ COMMANDS = {
       This describes all of the Python tool's direct-use options, including
       --single, --rename-media, --no-update and --no-rename. jpc-rename
       accepts only the flags listed in OPTIONS above.""",
-            "exit": """    {ok}{bold}0{reset}    Done       Every folder was done or already up to date, or no
-                    JPC_AV_xxxxx folder was found.
+            "exit": """    {ok}{bold}0{reset}    Done       Every selected folder was done or already up to
+                    date, or no JPC_AV_xxxxx folder was selected.
     {bad}{bold}1{reset}    Review     Some folders were refused or failed, are partly done
                     or have an unknown outcome (RESULT lists them). Also:
                     stopped before writing - a creds.py or login problem, a
-                    missing folder, or cancelled at the yes prompt (nothing
-                    written, nothing renamed). Or writing the log failed
-                    after it opened: the run stopped before its next change.
+                    missing folder, cancelled at the yes prompt, or a RefID
+                    --check-stamped could not confirm (nothing written,
+                    nothing renamed). Or --check-stamped stopped later, at
+                    an item it could no longer confirm: after yes, RESULT
+                    shows what was done before it. Or writing the log
+                    failed after it opened: the run stopped before its
+                    next change.
     {warn}{bold}2{reset}    Refused    An argument was rejected, or a creds.py setting was
                     refused before anything ran; nothing was done.
-    {warn}{bold}130{reset}  Stopped    Interrupted with Ctrl-C. While planning, nothing was
-                    written; after writing began, RESULT shows what each
-                    folder reached.""",
+    {warn}{bold}130{reset}  Stopped    Interrupted with Ctrl-C. While listing the folder,
+                    checking RefIDs or planning, nothing was written; after
+                    writing began, RESULT shows what each folder reached.""",
         },
     },
     "mads": {
@@ -1744,6 +1933,9 @@ def parse(verb, args):
                       + " or ".join(f"{flag} {metavar}" for flag, metavar in inputs.items()))
     if spec["aspace"] and env is None:
         raise Refused(MISSING_ENV)      # no default target, even with one configured
+    for flag, needed, why in spec.get("requires", ()):
+        if flag in seen and needed not in seen:
+            raise Refused(why)
     return value, env, extras, chosen
 
 
@@ -1975,7 +2167,7 @@ def overview_help():
     update = [("jpc-pull --view NAME", "view with the fields to change"),
               ("jpc-update --file PULL --env ENV --dry-run", "show each change in the PLAN"),
               ("jpc-update --file PULL --env ENV", "PLAN again, type yes to write")]
-    digitized = [("jpc-rename --directory BATCH --env ENV --dry-run", "check every folder"),
+    digitized = [("jpc-rename --directory BATCH --env ENV --dry-run", "check every selected folder"),
                  ("jpc-rename --directory BATCH --env ENV", "PLAN, type yes to write"),
                  ("DAMS ingest", "outside these tools"),
                  ("jpc-mads --directory BATCH", "which items are live in MADS")]
@@ -2137,6 +2329,28 @@ def refuse(verb, message):
     return 2
 
 
+def shell_word(arg):
+    """One argument of jpc-rename's Running line, quoted as a shell takes it,
+    on one line: shlex.quote, or - when it holds a character that cannot be
+    shown (a newline, a tab, a terminal escape, a no-break space) - ANSI-C
+    quoting $'...' with that character escaped as its bytes on disk (\\xHH
+    each). The rename tool logs its command the same way (its own copy:
+    neither program imports the other). Display only: the tool is handed
+    the real argument."""
+    if all(c.isprintable() for c in arg):
+        return shlex.quote(arg)
+    escapes = {"\\": "\\\\", "'": "\\'", "\n": "\\n", "\t": "\\t", "\r": "\\r"}
+    out = []
+    for c in arg:
+        if c in escapes:
+            out.append(escapes[c])
+        elif c.isprintable():
+            out.append(c)
+        else:
+            out.append("".join(f"\\x{b:02x}" for b in os.fsencode(c)))
+    return "$'" + "".join(out) + "'"
+
+
 def run(verb, args, execute=os.execve):
     """One jpc- command end to end. Returns an exit code for refusals and
     help; on success it never returns - the tool replaces this process.
@@ -2168,7 +2382,10 @@ def run(verb, args, execute=os.execve):
         label = (f"{C.RED}{C.BOLD}PRODUCTION{C.RESET} (--env production)" if env == "production"
                  else f"{C.GREEN}{C.BOLD}SANDBOX{C.RESET} (--env sandbox)")
         print(f"Environment: {label}")
-    print(f"{C.DIM}Running: {shlex.join(argv)}{C.RESET}", flush=True)
+    # jpc-rename only (T-193): a folder name holding a newline or a tab
+    # would split shlex.join's line; the other commands keep shlex.join
+    shown = " ".join(map(shell_word, argv)) if verb == "rename" else shlex.join(argv)
+    print(f"{C.DIM}Running: {shown}{C.RESET}", flush=True)
     sys.stderr.flush()
     tool_env = dict(os.environ, JPC_STARTED_BY=f"jpc-{verb}")
     execute(argv[0], argv, tool_env)

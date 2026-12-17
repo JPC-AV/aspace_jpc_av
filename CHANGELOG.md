@@ -19,6 +19,38 @@ show when it reached `main` or GitHub.
 
 ## Releases
 
+- **v5.5.0** (2026-12-17): `jpc-rename` counts skipped folders, refuses
+  duplicates and can update RefID-stamped folders (`--check-stamped`)
+  - RESULT counts the stamped folders a batch skips and lists other
+    `JPC_AV_` entries it does not recognize; the exit status is unchanged
+  - A selected `JPC_AV_xxxxx` folder is refused before its runtime is read
+    when a stamped folder for that item sits beside it or another folder for
+    it is also selected (with `--check-stamped`, once the RefID check
+    passes); the rest go ahead. A stamped folder the batch skips, or one not
+    given with the direct script's `--single`, is mentioned but not refused.
+    A `JPC_AV_xxxxx` symlink is refused, never followed
+  - `--check-stamped` also takes in stamped folders. It first checks the
+    RefID stamps in folder and media file names: a misshapen stamp, a media
+    file stamped for another item, or a stamp that does not match the item
+    record found by its `JPC_AV_xxxxx` (or cannot be confirmed) stops the
+    whole run before any runtime is read ("STOPPED BEFORE WRITING").
+    Otherwise stamped folders are updated as usual and keep their names.
+    Preview with `--check-stamped --dry-run`, then remove only `--dry-run`,
+    keeping the same `--env` and, for discs, `--mp4`. In a real
+    `--check-stamped` run, an up-to-date folder's runtime is read only once
+  - If a stamped folder or a media file's RefID stamp can no longer be
+    confirmed later in a `--check-stamped` run, the run stops at that item.
+    With `--check-stamped`, or the direct script's `--rename-media` or
+    `--rename-mkv`, a folder replaced since the PLAN, even by one with the
+    same names, is refused after `yes` and before each rename; only
+    `--check-stamped` also checks it just before the record save. Saves
+    already made stand, and RESULT says where a run stopped
+  - Each check is a single look, not a lock. Tested offline only, on a local
+    disk, with stand-ins for ArchivesSpace and MediaInfo
+  - After pulling: existing editable installs (`python -m pip install -e .`)
+    need nothing reinstalled; reinstalling only refreshes the version
+    `python -m pip show jpc-av-tools` reports
+
 - **v5.4.2** (2026-12-12): `jpc-rename` reports refusals and prepared
   changes accurately
   - A folder whose catalog number has no item-level record is now refused
