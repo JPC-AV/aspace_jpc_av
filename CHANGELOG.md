@@ -19,6 +19,18 @@ show when it reached `main` or GitHub.
 
 ## Releases
 
+- **v5.5.2** (2026-12-21): `jpc-rename` no longer reports a folder
+  interrupted with Ctrl-C as up to date
+  - Without `--check-stamped`, a Ctrl-C in WRITING just as a folder's turn
+    began, before it was processed, could report that folder as "Already
+    up to date" even though its changes had not been made. It now counts
+    as Failed and is named under NEEDS ATTENTION, as it already was with
+    `--check-stamped`
+  - A reporting correction only: nothing was written for that folder, and
+    work completed before the Ctrl-C is kept
+  - After pulling: existing editable installs (`python -m pip install -e .`)
+    need nothing reinstalled; reinstalling only refreshes the version
+
 - **v5.5.1** (2026-12-21): `jpc-rename` reads runtimes faster, especially
   over the VPN
   - Each runtime is now read with MediaInfo's `--ParseSpeed=0`, which reads

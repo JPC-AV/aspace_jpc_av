@@ -3165,8 +3165,8 @@ def rename_and_update_directories(client, target_dir, dry_run=False, no_rename=F
         # leaves the folder not reached; after it, one that no step recorded
         # (the heading, the arguments for run_one) fails it - never left
         # empty, which would read as "already up to date". An assessment that
-        # finished, and what a step recorded, stand. (--check-stamped; a run
-        # without it keeps its earlier handling.)
+        # finished, and what a step recorded, stand. The same with or without
+        # --check-stamped.
         try:
             ahead = len(outcomes)
             if recorded_ahead:   # by identity, not ==: two outcomes can hold the same values
@@ -3176,7 +3176,7 @@ def rename_and_update_directories(client, target_dir, dry_run=False, no_rename=F
             run_one(parent_path, directory, outcome, planned_prep,
                     stamp=stamps_of.get(os.path.join(parent_path, directory)))
         except KeyboardInterrupt:
-            if (check_stamped and any(o is outcome for o in outcomes)
+            if (any(o is outcome for o in outcomes)
                     and not outcome["problem"] and not outcome["assessed"]):
                 fail(outcome, f"Interrupted (Ctrl-C) before {directory} was finished"
                      if outcome["done"] else
