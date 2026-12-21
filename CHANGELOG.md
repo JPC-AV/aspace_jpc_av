@@ -19,6 +19,19 @@ show when it reached `main` or GitHub.
 
 ## Releases
 
+- **v5.5.1** (2026-12-21): `jpc-rename` reads runtimes faster, especially
+  over the VPN
+  - Each runtime is now read with MediaInfo's `--ParseSpeed=0`, which reads
+    far less of the media file. Over the VPN a read could pass the
+    60-second limit, and the folder was then refused. In one evening test
+    over the VPN on four tape MKVs, a first read took about 1.3 seconds
+    instead of about 80. Speed still depends on the connection
+  - Both commands reported the same durations on the files tested.
+    The whole-second conversion, 60-second timeout and runtime check
+    before writing are unchanged
+  - After pulling: existing editable installs (`python -m pip install -e .`)
+    need nothing reinstalled; reinstalling only refreshes the version
+
 - **v5.5.0** (2026-12-17): `jpc-rename` counts skipped folders, refuses
   duplicates and can update RefID-stamped folders (`--check-stamped`)
   - RESULT counts the stamped folders a batch skips and lists other

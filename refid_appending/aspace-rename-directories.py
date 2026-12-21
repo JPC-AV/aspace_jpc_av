@@ -462,9 +462,12 @@ def get_video_duration(file_path):
         a bogus 00:00:00 is worse than no value.
     """
     try:
-        # Run the mediainfo command as a subprocess and capture its output
+        # Run the mediainfo command as a subprocess and capture its output.
+        # --ParseSpeed=0 makes MediaInfo read far less of the file. Over the VPN
+        # a read took about 1.3 s instead of about 80 s, with the same General
+        # Duration (T-194).
         result = subprocess.run(
-            ["mediainfo", "-f", file_path],  # Command and arguments
+            ["mediainfo", "-f", "--ParseSpeed=0", file_path],  # Command and arguments
             stdout=subprocess.PIPE,  # Capture standard output
             stderr=subprocess.PIPE,  # Capture standard error
             text=True,  # Interpret the output as text (not bytes)
