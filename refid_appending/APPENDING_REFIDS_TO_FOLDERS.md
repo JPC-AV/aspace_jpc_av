@@ -67,7 +67,7 @@ The dry run checks every selected folder as a real run would, reading only, and 
 - the opening `Target` line names the environment you meant, and `Media` the format;
 - `Targets selected` is the number of `JPC_AV_xxxxx` folders you expect to process: those whose names carry no RefID yet, including any the run refuses (if none, check that `BATCH` directly holds them); with `--check-stamped` ([Checking stamped folders](#checking-stamped-folders---check-stamped)), the stamped folders count too. For example, a batch of two such folders and three already stamped ones shows `Targets selected 2` and `Already stamped (skipped) 3`;
 - `Already stamped (skipped)` and `Not recognized` are reported apart from the selected folders. `Already stamped (skipped)` counts folders whose names already carry a RefID: they were skipped, and their records and media were not checked. The name alone does not show which ArchivesSpace the RefID came from, or that the record is complete. `Not recognized` lists other `JPC_AV_` entries to look at;
-- each failed folder is fixed ([Refused folders](#refused-folders)) and dry-run again, or left for later - the others go ahead without it.
+- each failed folder is fixed ([Refused folders](#refused-folders)) and dry-run again, or left as it is. The real run checks every selected folder afresh: one whose problem has cleared shows its changes in the PLAN and goes ahead after your `yes`; one still refused is left unchanged, and the others go ahead.
 
 ### 2. Real run: the PLAN and yes
 
@@ -154,7 +154,7 @@ A folder that fails a check is refused and left as it is; the others go ahead.
 1. **One folder for the item:** no folder for the same `JPC_AV_xxxxx` that already carries a RefID sits beside it (or, with the direct tool's `--single`, is named in the same run). Multiple folders then claim one record and the tool cannot tell which is right, so this one is refused before its record is looked up or its media read, and the refusal names all involved paths. In a batch run the stamped folder is still counted as already stamped. Its RefID is not compared with ArchivesSpace (except with `--check-stamped`, which looks up the RefIDs first and then refuses both folders, reading neither runtime): a matching RefID would not show which folder holds the right media. If an entry with such a name cannot be checked (a disk or permission error), or with `--single` the folder holding the target cannot be listed, the folder is refused too: the refusal says what could not be checked, and never counts that entry as a folder.
 2. **One record:** the `JPC_AV_xxxxx` matches exactly one item record in the AV resource, with a valid RefID. A failed search is reported as such, never as "not found".
 3. **One media file, named after the folder:** exactly one `.mkv` in the folder (with `--mp4`, one `.mp4` in `access_JPC_AV_xxxxx/`), named exactly after the folder, letter case included. A `JPC_AV_00002.mkv` inside `JPC_AV_00001/` is refused, never measured. macOS `._` files are ignored.
-4. **A runtime:** `mediainfo` reads an `hh:mm:ss` runtime from it.
+4. **A runtime:** `mediainfo` reads an `hh:mm:ss` runtime from it within 60 seconds and reports no problem.
 5. **A free name:** no folder with the new name exists.
 6. **One title:** with `--mp4`, not a multi-title disc (`JPC_AV_14180_title02.mp4` and so on), which has no single runtime.
 
@@ -178,6 +178,8 @@ Fix what the reason names ([Checks before anything is written](#checks-before-an
 | no .mkv (or .mp4) file found, N media files found, does not match directory name | Fix the folder's contents; for an optical-disc batch, add `--mp4` |
 | no access_JPC_AV_xxxxx/ directory found | Incomplete optical-disc transfer, or `--mp4` used on an `.mkv` batch (check the `Media` line) |
 | Could not extract a valid runtime | Check the file, and that `mediainfo` is installed |
+| MediaInfo reported a problem while reading | Its runtime was not used; the reason gives MediaInfo's own words. Run again. If it repeats, check that the file opens and plays |
+| MediaInfo timed out reading | The read passed the 60-second limit, which doesn't show why. Run again. If it repeats, run it on-site or through Screen Sharing |
 | `JPC_AV_xxxxx` is in N folders | Multiple folders claim one item; the refusal names all involved paths. Compare them and find out which run gave the stamped folder its RefID. A rename that failed part way may have left a placeholder: that run's log names it and says how to recover. The tool changes none of them. "At least N folders" means part of the check could not be done (it says what), so there may be more |
 | could not check the folder for another folder for `JPC_AV_xxxxx` | Direct tool's `--single` only: the folder holding it could not be listed. Make sure it can be, then run again |
 | could not check ... named like another folder for `JPC_AV_xxxxx` already stamped with a RefID | An entry with a stamped folder's name could not be checked, so whether it is a second folder for the item is unknown. Find out what it is and make sure it can be read, then run again |
@@ -210,7 +212,7 @@ A login problem or a missing `BATCH` folder stops the run with an error and no R
 - **A manual fix named:** do it first, for example deleting an empty placeholder folder the run could not remove.
 - **Ctrl-C** while the batch folder is being listed, while `--check-stamped` checks RefIDs, or while planning, writes nothing and shows no RESULT; at the prompt it cancels. While writing, it stops the run, and RESULT shows what each folder reached. In a dry run, Ctrl-C while the folders are previewed stops the run the same way: a folder it interrupted counts as failed, never as already up to date, and what was only proposed is shown as proposed, never as done.
 
-Before running again, deal with every folder that is partly done, has an unknown outcome or has a manual fix named. A refused folder can be fixed or left as it is: the next run refuses it again and the others go ahead. Then dry-run with the same `--env`.
+Before running again, deal with every folder that is partly done, has an unknown outcome or has a manual fix named. A refused folder can be fixed or left as it is: the next run checks it again, refuses it if the reason still holds, and the others go ahead. Then dry-run with the same `--env`.
 
 ## Checking stamped folders (--check-stamped)
 

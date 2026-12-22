@@ -451,6 +451,14 @@ def get_colored_help():
     ])
 
 
+RUNTIME_READ_LIMIT = 60  # seconds: a hung mediainfo must not hang the whole run
+
+
+class RuntimeReadError(Exception):
+    """A runtime read refused for a reason of its own: str() is the whole
+    refusal, for the PLAN, NEEDS ATTENTION and the log."""
+
+
 def get_video_duration(file_path):
     """
     Extract the duration of a video file using the mediainfo CLI tool.
@@ -460,7 +468,12 @@ def get_video_duration(file_path):
         str: Video duration in hh:mm:ss format, or None if extraction fails.
         Callers must treat None as a hard failure and never write it to a record —
         a bogus 00:00:00 is worse than no value.
+    Raises:
+        RuntimeReadError: MediaInfo printed anything as an error, a warning
+        included, even if it exited 0 with a Duration (T-198); or the read
+        passed RUNTIME_READ_LIMIT (T-200).
     """
+    media = shown_name(os.path.basename(file_path))
     try:
         # Run the mediainfo command as a subprocess and capture its output.
         # --ParseSpeed=0 makes MediaInfo read far less of the file. Over the VPN
@@ -471,8 +484,16 @@ def get_video_duration(file_path):
             stdout=subprocess.PIPE,  # Capture standard output
             stderr=subprocess.PIPE,  # Capture standard error
             text=True,  # Interpret the output as text (not bytes)
-            timeout=60  # a hung mediainfo must not hang the whole run
+            timeout=RUNTIME_READ_LIMIT
         )
+        # MediaInfo can print an error, exit 0 and still give a Duration
+        # (seen once, in the T-194 VPN benchmark): never trusted
+        words = "; ".join(line.strip() for line in result.stderr.splitlines() if line.strip())
+        if words:
+            raise RuntimeReadError(
+                f"MediaInfo reported a problem while reading {media} ({shown_name(words)}), so "
+                f"its runtime was not used - run again, and check the file if it repeats; "
+                f"nothing was changed for it")
         # Check if the command executed successfully (return code 0)
         if result.returncode != 0:
             logging.error(f"Error running mediainfo: {result.stderr}")
@@ -486,6 +507,14 @@ def get_video_duration(file_path):
         logging.error(f"No hh:mm:ss Duration field found in mediainfo output for: "
                       f"{shown_name(os.fspath(file_path))}")
         return None  # no parseable duration
+    except RuntimeReadError:
+        raise
+    except subprocess.TimeoutExpired:
+        # never blamed on the file or the VPN: a timeout alone shows neither
+        raise RuntimeReadError(
+            f"MediaInfo timed out reading {media} ({RUNTIME_READ_LIMIT}-second limit) - run "
+            f"again, and if it repeats try on-site or through Screen Sharing; nothing was "
+            f"changed for it")
     except Exception as e:
         # Handle unexpected exceptions and log an error
         logging.error(f"Error extracting duration: {e}")
@@ -1772,9 +1801,9 @@ def plan_folder(client, parent_path, directory, fmt, no_update=False, no_rename=
     if no_update:
         return prep, None
 
-    # Step 4: Extract runtime. A failed/unparseable read returns None - never
-    # write a bogus 00:00:00. Skip the whole directory so it keeps its
-    # original name and is retried later.
+    # Step 4: Extract runtime. A failed/unparseable read returns None, or
+    # raises with its own reason - never write a bogus 00:00:00. Skip the
+    # whole directory so it keeps its original name and is retried later.
     mkv_path = os.path.join(dir_path, prep["media"])
     if checked and not runtime_checked:
         # finding the media file came after the last check: the folder is
@@ -1785,7 +1814,10 @@ def plan_folder(client, parent_path, directory, fmt, no_update=False, no_rename=
             return None, refused
     if verbose:
         logging.debug(f"Full MKV path: {shown_name(mkv_path)}")
-    video_duration = get_video_duration(mkv_path)
+    try:
+        video_duration = get_video_duration(mkv_path)
+    except RuntimeReadError as e:
+        return None, str(e)
     if video_duration is None:
         return None, (f"Could not extract a valid runtime from {prep['media']}. "
                       f"Skipping directory (no update, no rename).")

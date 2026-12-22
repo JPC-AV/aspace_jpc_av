@@ -1389,8 +1389,8 @@ COMMANDS = {
         • Its JPC_AV_xxxxx matches exactly one item record in the resource,
           and that record has a valid RefID.
         • It holds exactly one media file, named after the folder.
-        • mediainfo reads a runtime from that file (mediainfo must be
-          installed).
+        • mediainfo reads a runtime from that file within 60 seconds and
+          reports no problem (mediainfo must be installed).
         • No folder with the new name exists yet.
         • With --mp4, it is not a multi-title disc (JPC_AV_14180_title02.mp4
           and so on beside the main file): there is no single runtime to
@@ -1559,6 +1559,10 @@ COMMANDS = {
         • No media file, several, or one not named after the folder - fix
           the folder's contents.
         • No runtime - check the file, and that mediainfo is installed.
+        • MediaInfo reported a problem - run again; if it repeats, check
+          that the file opens and plays.
+        • MediaInfo timed out - run again; if it repeats, run it on-site or
+          through Screen Sharing.
         • The new folder name already exists - find out which folder is
           right before changing either.
         • Changed after the PLAN - run again to see its current changes.

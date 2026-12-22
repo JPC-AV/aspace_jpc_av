@@ -19,6 +19,28 @@ show when it reached `main` or GitHub.
 
 ## Releases
 
+- **v5.5.4** (2026-12-22): `jpc-rename` refuses an item when MediaInfo
+  reports a problem, and says when a runtime read times out
+  - MediaInfo can report a problem while reading a file, yet exit normally
+    and still give a usable-looking runtime. Before, `jpc-rename` could
+    accept that runtime. Now anything MediaInfo prints as an error (any
+    nonblank text on stderr, including warnings) refuses that item, and the
+    reason gives MediaInfo's own words. Tested only offline, with simulated
+    problems; no wrong runtime is known to have been saved
+  - A read that passes the 60-second limit was already refused, but the
+    PLAN and NEEDS ATTENTION said only "Could not extract a valid runtime";
+    the log's technical detail already named the timeout. The reason now
+    says MediaInfo timed out, names the limit and says what to do: run
+    again, and if it repeats try on-site or through Screen Sharing
+  - In both cases the item's record and folder are left unchanged, and the
+    other eligible items go ahead. The guide and `jpc-rename --help` cover
+    both
+  - Unchanged: the faster `--ParseSpeed=0` read, the 60-second limit,
+    whole-second durations and the runtime check before writing. This does
+    not check that a media file is complete or undamaged
+  - After pulling: existing editable installs (`python -m pip install -e .`)
+    need nothing reinstalled; reinstalling only refreshes the version
+
 - **v5.5.3** (2026-12-22): `jpc-rename` refuses an item whose media it
   cannot check, and shows unusual media file names on one line
   - If a media file, or an optical disc's `access_JPC_AV_xxxxx` folder,
