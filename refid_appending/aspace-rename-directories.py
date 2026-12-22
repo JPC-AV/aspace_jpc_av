@@ -850,8 +850,8 @@ def find_checked_media(dir_path, number, fmt, listing):
     title_re = re.compile(re.escape(number) + r"_title[0-9]+")
     titles = [name for name, stem in entries if title_re.fullmatch(stem)]
     if titles:
-        return None, (f"multi-title disc ({', '.join(titles)}) - no single runtime to record; "
-                      f"handle manually")
+        return None, (f"multi-title disc ({', '.join(shown_name(f) for f in titles)}) - no "
+                      f"single runtime to record; handle manually")
     if not entries:
         return None, f"no {'/'.join(fmt['extensions'])} file found"
     if len(entries) > 1:
@@ -1282,9 +1282,15 @@ def find_media_file(dir_path, extensions=DEFAULT_MEDIA_EXTENSIONS, media_subdir=
         search_dir = os.path.join(dir_path, subdir_name)
         rel_prefix = subdir_name
         if listing is None:     # (with a listing, media_listing checked it by lstat)
-            if os.path.islink(search_dir):
+            # By lstat, never followed: islink() reads False when its own
+            # check fails, and isdir() would then follow a link (T-195).
+            kind = entry_kind(search_dir, gone="missing")
+            if kind == "symlink, not followed":
                 return None, f"{subdir_name} is a symlink - refusing"
-            if not os.path.isdir(search_dir):
+            if kind.startswith(UNCHECKED):
+                return None, (f"{subdir_name} could not be checked ({kind[len(UNCHECKED):]}) - "
+                              f"refusing (make sure it can be checked, then run again)")
+            if kind != "folder":
                 return None, (f"no {subdir_name}/ directory found - not a completed "
                               f"optical-disc transfer?")
     if listing is not None:
@@ -1299,27 +1305,38 @@ def find_media_file(dir_path, extensions=DEFAULT_MEDIA_EXTENSIONS, media_subdir=
     # transfers) are metadata, not media - without this filter every
     # directory in a freshly transferred batch would fail "2 media files".
     names = os.listdir(search_dir) if listing is None else listing["names"]
-    entries = [f for f in names if not f.startswith("._")]
-    # A symlinked media file must be refused loudly: isfile() follows links,
-    # so mediainfo would measure content OUTSIDE this directory and the
-    # rename would stamp the link - the same cross-labeling/stranding hazard
-    # as symlinked directories.
-    linked = sorted(
-        f for f in entries
-        if f.lower().endswith(ext_tuple)
-        and os.path.islink(os.path.join(search_dir, f))
-    )
+    entries = sorted(f for f in names if not f.startswith("._") and f.lower().endswith(ext_tuple))
+    # Each media-named entry by lstat, never followed (T-195): islink() reads
+    # False when its own check fails, and isfile() would then follow a link -
+    # or, failing too, drop the entry, so that another file looked unique.
+    # A symlinked media file must be refused loudly: mediainfo would measure
+    # content OUTSIDE this directory and the rename would stamp the link -
+    # the same cross-labeling/stranding hazard as symlinked directories. A
+    # directory/FIFO/socket named *.mkv is not media - selecting one could
+    # rename a non-file as though it were (--no-update --rename-mkv never
+    # runs mediainfo, so nothing else would catch it). An entry no longer
+    # there is left out, as before; one that cannot be checked refuses.
+    linked, media_names, uncheckable = [], [], []
+    for f in entries:
+        try:
+            mode = os.lstat(os.path.join(search_dir, f)).st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as e:
+            uncheckable.append(f"{shown_name(f)} could not be checked "
+                               f"({e.strerror or type(e).__name__})")
+            continue
+        if stat.S_ISLNK(mode):
+            linked.append(f)
+        elif stat.S_ISREG(mode):
+            media_names.append(f)
     if linked:
-        return None, (f"symlinked media present ({', '.join(linked)}) - refusing "
-                      f"(place the real file in this directory instead)")
-    media_names = sorted(
-        f for f in entries
-        if f.lower().endswith(ext_tuple)
-        # A directory/FIFO/socket named *.mkv is not media - selecting one
-        # could rename a non-file as though it were (--no-update --rename-mkv
-        # never runs mediainfo, so nothing else would catch it).
-        and os.path.isfile(os.path.join(search_dir, f))
-    )
+        return None, (f"symlinked media present ({', '.join(shown_name(f) for f in linked)}) - "
+                      f"refusing (place the real file in this directory instead)")
+    if uncheckable:
+        return None, (f"{', '.join(uncheckable)} - refusing (make sure "
+                      f"{'it' if len(uncheckable) == 1 else 'they'} can be checked, then run "
+                      f"again)")
     stamped = [f for f in media_names if "_refid_" in f]
     candidates = [f for f in media_names if "_refid_" not in f]
 
@@ -1329,7 +1346,7 @@ def find_media_file(dir_path, extensions=DEFAULT_MEDIA_EXTENSIONS, media_subdir=
     title_re = re.compile(re.escape(expected) + r"_title[0-9]+$")
     titles = [f for f in candidates if title_re.fullmatch(os.path.splitext(f)[0])]
     if titles:
-        return None, (f"multi-title disc ({', '.join(titles)}) - no single "
+        return None, (f"multi-title disc ({', '.join(shown_name(f) for f in titles)}) - no single "
                       f"runtime to record; handle manually")
 
     if checked and stamped:
@@ -1345,8 +1362,9 @@ def find_media_file(dir_path, extensions=DEFAULT_MEDIA_EXTENSIONS, media_subdir=
         # A leftover stamped file next to an unstamped one would end this run
         # with two media files claiming DIFFERENT refids in one directory -
         # the exact cross-labeling this guard exists to prevent.
-        return None, (f"refid-stamped media already present ({', '.join(stamped)}) "
-                      f"alongside {', '.join(candidates)} - clean up the leftover "
+        return None, (f"refid-stamped media already present "
+                      f"({', '.join(shown_name(f) for f in stamped)}) alongside "
+                      f"{', '.join(shown_name(f) for f in candidates)} - clean up the leftover "
                       f"from an earlier run first")
     if stamped and not candidates:
         # An EMPTY stamped file is no media: an earlier version left its
@@ -1360,31 +1378,36 @@ def find_media_file(dir_path, extensions=DEFAULT_MEDIA_EXTENSIONS, media_subdir=
                 if os.stat(os.path.join(search_dir, f)).st_size == 0:
                     empty.append(f)
             except OSError as e:
-                unchecked.append(f"{f}: {e.strerror or e}")
+                unchecked.append(f"{shown_name(f)}: {e.strerror or e}")
         if empty:
-            return None, (f"only refid-stamped media present ({', '.join(stamped)}), and "
-                          f"{', '.join(empty)} {'is' if len(empty) == 1 else 'are'} empty "
+            return None, (f"only refid-stamped media present "
+                          f"({', '.join(shown_name(f) for f in stamped)}), and "
+                          f"{', '.join(shown_name(f) for f in empty)} "
+                          f"{'is' if len(empty) == 1 else 'are'} empty "
                           f"(0 bytes) - not the media, probably a placeholder left by an "
                           f"earlier run. Do not restore its name: locate the actual media "
                           f"file and verify it before retrying (nothing was deleted)")
         if unchecked:
-            return None, (f"only refid-stamped media present ({', '.join(stamped)}), and "
+            return None, (f"only refid-stamped media present "
+                          f"({', '.join(shown_name(f) for f in stamped)}), and "
                           f"its size could not be checked ({'; '.join(unchecked)}) - make "
                           f"sure it is the actual media, not an empty placeholder from an "
                           f"earlier run, before restoring its name")
-        return None, (f"only refid-stamped media present ({', '.join(stamped)}) - "
+        return None, (f"only refid-stamped media present "
+                      f"({', '.join(shown_name(f) for f in stamped)}) - "
                       f"likely an interrupted earlier run; restore the original "
                       f"filename (remove the _refid_ suffix) and rerun")
     if not candidates:
         return None, f"no {'/'.join(extensions)} file found"
     if len(candidates) > 1:
-        return None, (f"{len(candidates)} media files found ({', '.join(candidates)}) "
+        return None, (f"{len(candidates)} media files found "
+                      f"({', '.join(shown_name(f) for f in candidates)}) "
                       f"- expected exactly one")
     base = os.path.splitext(candidates[0])[0]
     if base != expected:
         hint = (" (names differ only in upper/lower case - fix the file's case)"
                 if base.lower() == expected.lower() else " - misfiled content?")
-        return None, (f"media file {candidates[0]} does not match directory name "
+        return None, (f"media file {shown_name(candidates[0])} does not match directory name "
                       f"{expected}{hint} (nothing written)")
     return (os.path.join(rel_prefix, candidates[0]) if rel_prefix
             else candidates[0]), None

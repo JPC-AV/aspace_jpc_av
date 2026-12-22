@@ -19,6 +19,23 @@ show when it reached `main` or GitHub.
 
 ## Releases
 
+- **v5.5.3** (2026-12-22): `jpc-rename` refuses an item whose media it
+  cannot check, and shows unusual media file names on one line
+  - If a media file, or an optical disc's `access_JPC_AV_xxxxx` folder,
+    cannot be checked (a disk or network error, for example), that item is
+    refused with "could not be checked" and the reason, and the rest go
+    ahead. Before, such an error could let the tool follow a symlink to
+    media outside the folder, or leave a media file out so that another
+    looked like the only one. Reproduced only in offline tests with
+    simulated errors
+  - When an item is refused over its media files, a file name with a line
+    break or other unusual characters is now quoted and stays on one line,
+    on screen and in the log. Ordinary names look the same as before
+  - The rules for choosing the media file are otherwise unchanged, and so
+    are the optical disc layout, checksum manifest and QC rules
+  - After pulling: existing editable installs (`python -m pip install -e .`)
+    need nothing reinstalled; reinstalling only refreshes the version
+
 - **v5.5.2** (2026-12-21): `jpc-rename` no longer reports a folder
   interrupted with Ctrl-C as up to date
   - Without `--check-stamped`, a Ctrl-C in WRITING just as a folder's turn
